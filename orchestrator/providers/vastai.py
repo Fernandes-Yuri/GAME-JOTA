@@ -73,8 +73,13 @@ class VastAIProvider(CloudProvider):
         return out
 
     async def search_offers(self, region: str, max_dph: float) -> list[GpuOffer]:
+        is_vm = self.settings.runtime_mode.lower() == "vm"
+        geo_filter = ""
+        if region and region.upper() != "ANY":
+            geo_filter = f"geolocation={region} "
+        vm_filter = "vms_enabled=true " if is_vm else ""
         query = (
-            f"geolocation={region} rentable=true num_gpus=1 "
+            f"{geo_filter}{vm_filter}rentable=true num_gpus=1 "
             f"reliability>={self.settings.min_reliability} "
             f"inet_up>={self.settings.min_inet_up} "
             f"inet_down>={self.settings.min_inet_down} "
@@ -117,6 +122,37 @@ class VastAIProvider(CloudProvider):
         return offers
 
     async def create_instance(self, offer: GpuOffer) -> ActiveInstance:
+        if self.settings.runtime_mode.lower() == "vm":
+            raw = await self._run_vastai(
+                [
+                    "create",
+                    "instance",
+                    offer.offer_id,
+                    "--image",
+                    self.settings.vm_image,
+                    "--disk",
+                    str(max(self.settings.disk_gb, 40)),
+                    "--ssh",
+                    "--direct",
+                    "--cancel-unavail",
+                    "--label",
+                    "game-jota-vm",
+                    "--raw",
+                ]
+            )
+            data = json.loads(raw)
+            instance_id = str(data.get("new_contract") or "")
+            if not instance_id:
+                raise RuntimeError(f"Vast.ai VM did not return new_contract: {raw}")
+            return ActiveInstance(
+                instance_id=instance_id,
+                provider=self.name,
+                status="created",
+                gpu_name=offer.gpu_name,
+                region=offer.region,
+                dph=offer.dph,
+            )
+
         onstart = (
             "export DEBIAN_FRONTEND=noninteractive; "
             "if [ ! -x /usr/sbin/sshd ]; then apt-get update -qq && apt-get install -y -qq openssh-server >/dev/null; fi; "

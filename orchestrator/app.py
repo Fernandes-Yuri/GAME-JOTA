@@ -76,7 +76,7 @@ def create_app(
         if icon.exists():
             b64 = base64.b64encode(icon.read_bytes()).decode("ascii")
             html = html.replace(
-                'href="/static/apple-touch-icon.png?v=2"',
+                'href="/static/apple-touch-icon.png?v=3"',
                 f'href="data:image/png;base64,{b64}"',
             )
         return Response(

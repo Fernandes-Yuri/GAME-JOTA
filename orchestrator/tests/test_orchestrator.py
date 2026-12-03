@@ -117,7 +117,7 @@ def test_watchdog_destroys_idle_session():
 def test_vastai_create_instance_flags_for_selkies_2_2():
     from orchestrator.providers.vastai import VastAIProvider
 
-    settings = Settings(mock_mode=False, provider="vastai")
+    settings = Settings(mock_mode=False, provider="vastai", runtime_mode="container")
     provider = VastAIProvider(settings)
     captured_args: list[list[str]] = []
 
@@ -191,5 +191,31 @@ def test_pause_and_resume_session():
 
         client.post("/api/session/stop")
         assert asyncio.run(provider.list_active()) == []
+
+
+def test_vastai_vm_mode_uses_kvm_image_and_vms_enabled():
+    from orchestrator.providers.vastai import VastAIProvider
+
+    settings = Settings(mock_mode=False, provider="vastai", runtime_mode="vm")
+    provider = VastAIProvider(settings)
+    captured: list[list[str]] = []
+
+    async def fake_run(args, stdin_text=None, timeout_s=30):
+        captured.append(args)
+        if args[0] == "search":
+            return "[]"
+        return '{"new_contract": 77777}'
+
+    provider._run_vastai = fake_run  # type: ignore[method-assign]
+    asyncio.run(provider.search_offers("US", 0.25))
+    assert "vms_enabled=true" in " ".join(captured[0])
+
+    offer = GpuOffer("555", "vastai", "RTX 3060", "Quebec, CA", 0.127, 0.99, 1000, 1000, ping_ms=110.0)
+    inst = asyncio.run(provider.create_instance(offer))
+    assert inst.instance_id == "77777"
+    create_cmd = " ".join(captured[1])
+    assert "docker.io/vastai/kvm:ubuntu_terminal" in create_cmd
+    assert "--disk 40" in create_cmd
+
 
 

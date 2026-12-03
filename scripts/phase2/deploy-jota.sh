@@ -9,9 +9,9 @@ REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 REMOTE_DIR="~/game-jota"
 
 echo "1/4 Sincronizando código para ${JOTA_HOST}:${REMOTE_DIR}..."
-ssh -o BatchMode=yes "$JOTA_HOST" "rm -rf ${REMOTE_DIR}/orchestrator ${REMOTE_DIR}/pwa-controller && mkdir -p ${REMOTE_DIR}/orchestrator ${REMOTE_DIR}/pwa-controller ~/.config/game-jota ~/.config/systemd/user"
-tar -C "${REPO_ROOT}" --exclude='__pycache__' --exclude='.pytest_cache' -czf - orchestrator pwa-controller \
-  | ssh -o BatchMode=yes "$JOTA_HOST" "tar -C ${REMOTE_DIR} -xzf -"
+ssh -o BatchMode=yes "$JOTA_HOST" "rm -rf ${REMOTE_DIR}/orchestrator ${REMOTE_DIR}/pwa-controller && mkdir -p ${REMOTE_DIR}/orchestrator ${REMOTE_DIR}/pwa-controller ${REMOTE_DIR}/scripts ~/.config/game-jota ~/.config/systemd/user"
+tar -C "${REPO_ROOT}" --exclude='__pycache__' --exclude='.pytest_cache' -czf - orchestrator pwa-controller scripts/bootstrap-vm.sh \
+  | ssh -o BatchMode=yes "$JOTA_HOST" "tar -C ${REMOTE_DIR} -xzf - && chmod +x ${REMOTE_DIR}/scripts/bootstrap-vm.sh"
 
 echo "2/4 Instalando dependências no venv do homelab via uv..."
 ssh -o BatchMode=yes "$JOTA_HOST" "~/.local/bin/uv pip install --python ~/game-jota/.venv/bin/python -r ~/game-jota/orchestrator/requirements.txt"
@@ -40,12 +40,17 @@ GAME_JOTA_PROVIDER=vastai
 GAME_JOTA_MOCK_MODE=false
 GAME_JOTA_MAX_DPH=0.25
 GAME_JOTA_REGION=BR
-GAME_JOTA_IDLE_TIMEOUT_MIN=10
+GAME_JOTA_IDLE_TIMEOUT_MIN=20
 GAME_JOTA_MAX_SESSION_MIN=150
 EOF
   chmod 600 ~/.config/game-jota/env
 elif ! grep -q "^GAME_JOTA_TLS=" ~/.config/game-jota/env; then
   echo "GAME_JOTA_TLS=true" >> ~/.config/game-jota/env
+fi
+if grep -q "^GAME_JOTA_RUNTIME_MODE=" ~/.config/game-jota/env; then
+  sed -i "s/^GAME_JOTA_RUNTIME_MODE=.*/GAME_JOTA_RUNTIME_MODE=vm/" ~/.config/game-jota/env
+else
+  echo "GAME_JOTA_RUNTIME_MODE=vm" >> ~/.config/game-jota/env
 fi
 
 cat > ~/.config/systemd/user/game-jota-orchestrator.service << "EOF"

@@ -33,9 +33,10 @@ REMOTE_RECEIVER_SCRIPT = (
 class InputBridge:
     """Persistent single-channel SSH input bridge from jota to remote GPU DISPLAY=:20."""
 
-    def __init__(self, ssh_key: str, mock_mode: bool = False) -> None:
+    def __init__(self, ssh_key: str, mock_mode: bool = False, vm_mode: bool = False) -> None:
         self.ssh_key = ssh_key
         self.mock_mode = mock_mode
+        self.vm_mode = vm_mode
         self._proc: Optional[asyncio.subprocess.Process] = None
         self._lock = asyncio.Lock()
         self.events_processed: int = 0
@@ -52,6 +53,11 @@ class InputBridge:
         if self.mock_mode:
             logger.info("InputBridge started in mock mode")
             return
+        remote_cmd = (
+            f"docker exec -i game-jota-desktop bash -c {REMOTE_RECEIVER_SCRIPT!r}"
+            if self.vm_mode
+            else REMOTE_RECEIVER_SCRIPT
+        )
         self._proc = await asyncio.create_subprocess_exec(
             "ssh",
             "-i",
@@ -67,7 +73,7 @@ class InputBridge:
             "-p",
             str(ssh_port),
             f"root@{ssh_host}",
-            REMOTE_RECEIVER_SCRIPT,
+            remote_cmd,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.DEVNULL,
