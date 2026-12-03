@@ -6,12 +6,20 @@
     return m ? decodeURIComponent(m[1]) : "";
   }
 
-  var token = getParam("token");
+  var TOKEN_STORAGE_KEY = "game_jota_active_token";
+  var urlToken = getParam("token");
+  var token = urlToken || "";
+  if (token) {
+    try { localStorage.setItem(TOKEN_STORAGE_KEY, token); } catch (e) {}
+  } else {
+    try { token = localStorage.getItem(TOKEN_STORAGE_KEY) || ""; } catch (e) {}
+  }
   var appRoot = document.getElementById("appRoot");
   var connDot = document.getElementById("connDot");
   var connText = document.getElementById("connText");
   var rttText = document.getElementById("rttText");
   var sessionInfo = document.getElementById("sessionInfo");
+  var openQrBtn = document.getElementById("openQrBtn");
   var rotateBtn = document.getElementById("rotateBtn");
   var rotateGate = document.getElementById("rotateGate");
   var forceRotateBtn = document.getElementById("forceRotateBtn");
@@ -34,6 +42,8 @@
   var qrStream = null;
   var currentStreamUrl = null;
   var reconnectTimer = null;
+  var failedAttempts = 0;
+  var wsEverOpened = false;
   var isMouseMode = false;
   var isRotated = false;
   var deferredInstallPrompt = null;
@@ -72,11 +82,17 @@
     // Extract token if user pasted full URL from QR Code
     var m = /[?&]token=([^&]+)/.exec(newToken);
     token = m ? decodeURIComponent(m[1]) : newToken.trim();
+    try { localStorage.setItem(TOKEN_STORAGE_KEY, token); } catch (e) {}
     hidePairModal();
     if (ws) {
       try { ws.close(); } catch (e) {}
     }
     connectWS();
+  }
+
+  function clearSavedToken() {
+    token = "";
+    try { localStorage.removeItem(TOKEN_STORAGE_KEY); } catch (e) {}
   }
 
   if (manualTokenForm) {
@@ -206,12 +222,23 @@
     }
   }
 
+  if (openQrBtn) {
+    openQrBtn.addEventListener("click", function () {
+      clearSavedToken();
+      if (ws) { try { ws.close(); } catch (e) {} }
+      showPairModal("Escaneie o novo QR Code exibido na TV:");
+    });
+  }
+
   function connectWS() {
     var proto = window.location.protocol === "https:" ? "wss://" : "ws://";
     var url = proto + window.location.host + "/ws/controller?token=" + encodeURIComponent(token);
+    wsEverOpened = false;
     ws = new WebSocket(url);
 
     ws.onopen = function () {
+      wsEverOpened = true;
+      failedAttempts = 0;
       connDot.className = "dot online";
       connText.textContent = "Conectado";
     };
@@ -230,7 +257,7 @@
           sessionInfo.textContent = fmtTime(msg.status.elapsed_sec || 0) + " · $" + Number(msg.status.estimated_cost_usd || 0).toFixed(3);
           updateGameButton(msg.status.stage, msg.status.stream_url);
         } else if (msg.type === "status" && msg.status && msg.status.stage === "IDLE") {
-          token = "";
+          clearSavedToken();
           updateGameButton("IDLE", null);
           stopBtn.textContent = "Encerrar";
           if (ws) { try { ws.close(); } catch (e) {} }
@@ -243,9 +270,14 @@
 
     ws.onclose = function (ev) {
       connDot.className = "dot offline";
-      if (!token || ev.code === 4401) {
+      if (!wsEverOpened) {
+        failedAttempts += 1;
+      }
+      if (!token || ev.code === 4401 || failedAttempts >= 2) {
+        failedAttempts = 0;
+        clearSavedToken();
         connText.textContent = "Não pareado";
-        showPairModal("Sessão encerrada ou token expirado. Leia o novo QR Code para vincular:");
+        showPairModal("Sessão encerrada ou expirada. Leia o novo QR Code para vincular:");
       } else {
         connText.textContent = "Reconectando...";
         clearTimeout(reconnectTimer);

@@ -50,6 +50,7 @@ class SessionManager:
         self.input_bridge = InputBridge(
             ssh_key=settings.ssh_key,
             mock_mode=settings.mock_mode or provider.name == "mock",
+            vm_mode=settings.runtime_mode.lower() == "vm",
         )
         self._tunnel_proc: Optional[asyncio.subprocess.Process] = None
         self._start_task: Optional[asyncio.Task] = None
@@ -241,11 +242,15 @@ class SessionManager:
 
     async def _provision_flow(self, region: str, max_dph: float) -> None:
         try:
-            # Step 1: Search offers (preferred region -> fallback US)
+            # Step 1: Search offers (preferred region -> US -> CA -> ANY for VM mode)
             offers = await self.provider.search_offers(region, max_dph)
             if not offers and region.upper() != "US":
-                self._set_stage("SEARCHING", "Sem vaga em BR — buscando fallback em US...")
+                self._set_stage("SEARCHING", "Sem vaga em BR — buscando melhor VM/GPU em US/CA...")
                 offers = await self.provider.search_offers("US", max_dph)
+            if not offers and self.settings.runtime_mode.lower() == "vm":
+                offers = await self.provider.search_offers("CA", max_dph)
+            if not offers and self.settings.runtime_mode.lower() == "vm":
+                offers = await self.provider.search_offers("ANY", max_dph)
             if not offers:
                 self._set_stage("ERROR", "Nenhuma GPU disponível dentro do teto de preço.", error="NO_OFFERS")
                 self.state.started_at = None
@@ -288,25 +293,37 @@ class SessionManager:
             else:
                 raise RuntimeError("Timeout aguardando instância ficar running")
 
-            # Step 3: Wait for sshd & Selkies HTTP/HTTPS 200
-            self._set_stage("BOOTSTRAPPING", "3/5 Aguardando SSH e Selkies iniciarem na GPU...")
+            # Step 3: Wait for SSH & bootstrap (VM mode vs Container mode)
             ssh_host = self.state.instance.ssh_host
             ssh_port = self.state.instance.ssh_port
-            for attempt in range(1, 25):
-                ok = await self._probe_remote_selkies(ssh_host, ssh_port)
-                if ok:
-                    break
-                self._set_stage("BOOTSTRAPPING", f"3/5 Preparando Selkies na GPU ({attempt}/24)...")
-                await asyncio.sleep(5)
+            if self.settings.runtime_mode.lower() == "vm":
+                self._set_stage("BOOTSTRAPPING", "3/5 Aguardando SSH da VM real...")
+                for attempt in range(1, 25):
+                    if await self._probe_ssh_ready(ssh_host, ssh_port):
+                        break
+                    self._set_stage("BOOTSTRAPPING", f"3/5 Aguardando SSH da VM ({attempt}/24)...")
+                    await asyncio.sleep(5)
+                else:
+                    raise RuntimeError("Timeout aguardando SSH da VM")
+                self._set_stage("BOOTSTRAPPING", "3/5 Executando bootstrap universal (Docker + Selkies + Sober em RAM)...")
+                await self._run_vm_bootstrap(ssh_host, ssh_port)
             else:
-                raise RuntimeError("Timeout aguardando Selkies responder na porta 8080")
+                self._set_stage("BOOTSTRAPPING", "3/5 Aguardando SSH e Selkies iniciarem na GPU...")
+                for attempt in range(1, 25):
+                    ok = await self._probe_remote_selkies(ssh_host, ssh_port)
+                    if ok:
+                        break
+                    self._set_stage("BOOTSTRAPPING", f"3/5 Preparando Selkies na GPU ({attempt}/24)...")
+                    await asyncio.sleep(5)
+                else:
+                    raise RuntimeError("Timeout aguardando Selkies responder na porta 8080")
 
             # Step 4: Open SSH tunnel (:stream_port -> 127.0.0.1:8080) + InputBridge
-            self._set_stage("TUNNELING", "4/5 Abrindo túnel seguro, ponte de controle e preparando jogo...")
+            self._set_stage("TUNNELING", "4/5 Abrindo túnel seguro e ponte de controle...")
             await self._open_stream_tunnel(ssh_host, ssh_port)
             await self.input_bridge.connect(ssh_host, ssh_port)
 
-            if self.settings.auto_launch_app.lower() == "sober":
+            if self.settings.runtime_mode.lower() != "vm" and self.settings.auto_launch_app.lower() == "sober":
                 self._set_stage("TUNNELING", "4/5 Instalando e abrindo Sober (Roblox) em tela cheia...")
                 await self._bootstrap_sober_remote(ssh_host, ssh_port)
 
@@ -326,6 +343,64 @@ class SessionManager:
                     pass
                 self.state.instance = None
             self.state.started_at = None
+
+    async def _probe_ssh_ready(self, ssh_host: str, ssh_port: int) -> bool:
+        proc = await asyncio.create_subprocess_exec(
+            "ssh",
+            "-i",
+            self.settings.ssh_key,
+            "-o",
+            "StrictHostKeyChecking=no",
+            "-o",
+            "UserKnownHostsFile=/dev/null",
+            "-o",
+            "ConnectTimeout=5",
+            "-p",
+            str(ssh_port),
+            f"root@{ssh_host}",
+            "echo SSH_OK",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        try:
+            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=10)
+        except asyncio.TimeoutError:
+            proc.kill()
+            return False
+        return proc.returncode == 0 and "SSH_OK" in stdout.decode("utf-8", errors="ignore")
+
+    async def _run_vm_bootstrap(self, ssh_host: str, ssh_port: int) -> None:
+        script_path = self.settings.bootstrap_vm_script
+        if not script_path.exists():
+            raise RuntimeError(f"bootstrap-vm.sh não encontrado em {script_path}")
+        script_bytes = script_path.read_bytes()
+        proc = await asyncio.create_subprocess_exec(
+            "ssh",
+            "-i",
+            self.settings.ssh_key,
+            "-o",
+            "StrictHostKeyChecking=no",
+            "-o",
+            "UserKnownHostsFile=/dev/null",
+            "-o",
+            "ServerAliveInterval=15",
+            "-p",
+            str(ssh_port),
+            f"root@{ssh_host}",
+            f"SELKIES_IMAGE={self.settings.selkies_image} GAME_JOTA_AUTO_LAUNCH={self.settings.auto_launch_app} bash -s",
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        stdout, _ = await asyncio.wait_for(proc.communicate(input=script_bytes), timeout=360)
+        out_txt = stdout.decode("utf-8", errors="ignore")
+        logger.info("VM bootstrap rc=%s tail=%s", proc.returncode, out_txt[-300:].replace("\n", " | "))
+        if "SELKIES_READY_HTTPS" in out_txt:
+            self.state.stream_scheme = "https"
+        elif "SELKIES_READY_HTTP" in out_txt:
+            self.state.stream_scheme = "http"
+        if proc.returncode != 0 or ("SELKIES_READY_HTTPS" not in out_txt and "SELKIES_READY_HTTP" not in out_txt):
+            raise RuntimeError(f"Bootstrap da VM falhou (rc={proc.returncode})")
 
     async def _probe_remote_selkies(self, ssh_host: str, ssh_port: int) -> bool:
         cmd = (
