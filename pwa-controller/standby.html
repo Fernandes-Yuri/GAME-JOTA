@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GAME-JOTA — Standby & Controle</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: radial-gradient(circle at top, #18254c 0%, #0b1020 70%);
+      color: #e6ecff;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .card {
+      width: 100%;
+      max-width: 920px;
+      background: rgba(19, 27, 51, 0.92);
+      border: 1px solid #2c3d6e;
+      border-radius: 20px;
+      padding: 28px;
+      display: grid;
+      grid-template-columns: 1.3fr 0.9fr;
+      gap: 28px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    }
+    @media (max-width: 720px) { .card { grid-template-columns: 1fr; } }
+    h1 { margin: 0 0 6px; font-size: 28px; }
+    .sub { color: #94a3b8; margin: 0 0 20px; font-size: 14px; }
+    .bar-wrap {
+      width: 100%;
+      height: 16px;
+      background: #0d1428;
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid #2c3d6e;
+      margin: 12px 0;
+    }
+    .bar-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #2563eb, #22c55e);
+      transition: width 0.4s ease;
+    }
+    .status-msg { font-size: 16px; font-weight: 600; min-height: 24px; }
+    .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin: 16px 0;
+      font-size: 13px;
+    }
+    .badge {
+      background: #1a264a;
+      border: 1px solid #30447c;
+      padding: 6px 12px;
+      border-radius: 999px;
+    }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+    button, a.btn {
+      border: none;
+      border-radius: 12px;
+      padding: 12px 18px;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      text-decoration: none;
+      color: #fff;
+      display: inline-block;
+    }
+    .btn-primary { background: #2563eb; }
+    .btn-success { background: #16a34a; }
+    .btn-danger { background: #dc2626; }
+    .qr-box {
+      background: #0f172a;
+      border: 1px solid #2c3d6e;
+      border-radius: 16px;
+      padding: 18px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+    .qr-img {
+      width: 210px;
+      height: 210px;
+      background: #fff;
+      border-radius: 12px;
+      padding: 10px;
+      margin: 10px 0;
+    }
+    .qr-note { font-size: 12px; color: #94a3b8; }
+    .ok-ctrl { color: #4ade80; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div>
+      <h1>GAME-JOTA</h1>
+      <p class="sub">Orquestrador Multi-Provedor · GPU Efêmera + Controle PWA</p>
+
+      <div id="statusMsg" class="status-msg">Conectando ao homelab...</div>
+      <div class="bar-wrap"><div id="barFill" class="bar-fill"></div></div>
+
+      <div class="meta">
+        <span id="stageBadge" class="badge">Etapa: IDLE</span>
+        <span id="gpuBadge" class="badge">GPU: --</span>
+        <span id="costBadge" class="badge">Tempo: 00:00 · $0.000</span>
+        <span id="ctrlBadge" class="badge">Controles: 0</span>
+        <span id="inputBadge" class="badge">Inputs: 0</span>
+      </div>
+
+      <div class="actions">
+        <button id="startBtn" class="btn-primary" type="button">Iniciar GPU (Brasil)</button>
+        <button id="pauseBtn" class="btn-primary" style="background:#d97706; display:none;" type="button">Pausar GPU</button>
+        <button id="resumeBtn" class="btn-success" style="display:none;" type="button">Retomar GPU</button>
+        <a id="openStreamBtn" class="btn btn-success" href="#" target="_blank" style="display:none;">Abrir Tela de Jogo</a>
+        <button id="stopBtn" class="btn-danger" type="button">Encerrar &amp; Destruir GPU</button>
+      </div>
+    </div>
+
+    <div class="qr-box">
+      <strong>Controle via Celular (iPhone / Android)</strong>
+      <img id="qrImg" class="qr-img" src="/api/qr.svg" alt="QR Code Controle PWA" />
+      <div id="ctrlStatus" class="qr-note">Aponte a câmera do iPhone para parear agora</div>
+      <div id="pairLink" class="qr-note" style="margin-top:6px; word-break:break-all;"></div>
+    </div>
+  </div>
+
+  <script>
+    var lastToken = "";
+    function fmtTime(sec) {
+      var m = Math.floor(sec / 60), s = sec % 60;
+      return (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s;
+    }
+
+    function poll() {
+      fetch("/api/status").then(function (r) { return r.json(); }).then(function (d) {
+        document.getElementById("statusMsg").textContent = d.message || d.stage;
+        document.getElementById("barFill").style.width = (d.progress || 0) + "%";
+        document.getElementById("stageBadge").textContent = "Etapa: " + d.stage + " (" + (d.progress || 0) + "%)";
+        document.getElementById("gpuBadge").textContent = d.instance
+          ? ("GPU: " + d.instance.gpu + " ($" + d.instance.dph + "/hr)")
+          : "GPU: --";
+        document.getElementById("costBadge").textContent = "Tempo: " + fmtTime(d.elapsed_sec || 0) + " · $" + Number(d.estimated_cost_usd || 0).toFixed(3);
+        document.getElementById("ctrlBadge").textContent = "Controles: " + (d.controllers_connected || 0);
+        document.getElementById("inputBadge").textContent = "Inputs: " + (d.input_events || 0) + (d.last_input ? " (" + d.last_input + ")" : "");
+
+        var cs = document.getElementById("ctrlStatus");
+        if (d.controllers_connected > 0) {
+          cs.textContent = "Celular pareado e pronto!";
+          cs.className = "qr-note ok-ctrl";
+        } else {
+          cs.textContent = "Aponte a câmera do iPhone para parear agora";
+          cs.className = "qr-note";
+        }
+
+        if (d.session_token && d.session_token !== lastToken) {
+          lastToken = d.session_token;
+          document.getElementById("qrImg").src = "/api/qr.svg?t=" + encodeURIComponent(lastToken);
+          document.getElementById("pairLink").textContent = d.pair_url || "";
+        }
+
+        var openBtn = document.getElementById("openStreamBtn");
+        var pauseBtn = document.getElementById("pauseBtn");
+        var resumeBtn = document.getElementById("resumeBtn");
+        if (d.stage === "READY" && d.stream_url) {
+          openBtn.href = d.stream_url;
+          openBtn.style.display = "inline-block";
+          pauseBtn.style.display = "inline-block";
+          resumeBtn.style.display = "none";
+          if (d.open_game_requested && !window.__openedStream) {
+            window.__openedStream = true;
+            window.location.href = d.stream_url;
+          }
+        } else if (d.stage === "PAUSED") {
+          window.__openedStream = false;
+          openBtn.style.display = "none";
+          pauseBtn.style.display = "none";
+          resumeBtn.style.display = "inline-block";
+        } else {
+          window.__openedStream = false;
+          openBtn.style.display = "none";
+          pauseBtn.style.display = "none";
+          resumeBtn.style.display = "none";
+        }
+      }).catch(function () {});
+    }
+
+    document.getElementById("startBtn").addEventListener("click", function () {
+      fetch("/api/session/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ region: "BR" })
+      }).then(poll);
+    });
+
+    document.getElementById("pauseBtn").addEventListener("click", function () {
+      fetch("/api/session/pause", { method: "POST" }).then(poll);
+    });
+
+    document.getElementById("resumeBtn").addEventListener("click", function () {
+      fetch("/api/session/resume", { method: "POST" }).then(poll);
+    });
+
+    document.getElementById("stopBtn").addEventListener("click", function () {
+      fetch("/api/session/stop", { method: "POST" }).then(poll);
+    });
+
+    poll();
+    setInterval(poll, 1500);
+  </script>
+</body>
+</html>

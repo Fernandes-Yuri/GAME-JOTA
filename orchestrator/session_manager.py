@@ -1,0 +1,493 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import secrets
+import time
+from dataclasses import dataclass, field
+from typing import Optional
+
+from orchestrator.config import Settings
+from orchestrator.input_bridge import InputBridge
+from orchestrator.providers.base import ActiveInstance, CloudProvider, GpuOffer
+
+logger = logging.getLogger("game-jota.session")
+
+STEP_PROGRESS = {
+    "IDLE": (0, "Pronto para iniciar"),
+    "SEARCHING": (15, "1/5 Buscando melhor GPU (ping + preço)..."),
+    "PROVISIONING": (40, "2/5 Reservando GPU e aguardando boot..."),
+    "BOOTSTRAPPING": (65, "3/5 Preparando sistema e Selkies..."),
+    "TUNNELING": (85, "4/5 Abrindo túnel seguro e ponte de controle..."),
+    "READY": (100, "5/5 Pronto! Abrindo tela de jogo..."),
+    "PAUSED": (50, "GPU pausada (sem cobrança de GPU). Clique em Retomar para voltar rápido!"),
+    "STOPPING": (90, "Encerrando e destruindo GPU com segurança..."),
+    "ERROR": (0, "Erro na sessão"),
+}
+
+
+@dataclass
+class SessionState:
+    stage: str = "IDLE"
+    progress: int = 0
+    message: str = "Pronto para iniciar"
+    session_token: str = field(default_factory=lambda: secrets.token_urlsafe(16))
+    instance: Optional[ActiveInstance] = None
+    selected_offer: Optional[GpuOffer] = None
+    started_at: Optional[float] = None
+    last_activity_at: float = field(default_factory=time.time)
+    controllers_connected: int = 0
+    stream_scheme: str = "https"
+    open_game_requested: bool = False
+    error: Optional[str] = None
+
+
+class SessionManager:
+    def __init__(self, settings: Settings, provider: CloudProvider) -> None:
+        self.settings = settings
+        self.provider = provider
+        self.state = SessionState()
+        self.input_bridge = InputBridge(
+            ssh_key=settings.ssh_key,
+            mock_mode=settings.mock_mode or provider.name == "mock",
+        )
+        self._tunnel_proc: Optional[asyncio.subprocess.Process] = None
+        self._start_task: Optional[asyncio.Task] = None
+        self._watchdog_task: Optional[asyncio.Task] = None
+        self._lock = asyncio.Lock()
+
+    def _set_stage(self, stage: str, message: Optional[str] = None, error: Optional[str] = None) -> None:
+        progress, default_msg = STEP_PROGRESS.get(stage, (0, stage))
+        self.state.stage = stage
+        self.state.progress = progress
+        self.state.message = message or default_msg
+        self.state.error = error
+        logger.info("Stage -> %s (%d%%): %s", stage, progress, self.state.message)
+
+    def touch_activity(self) -> None:
+        self.state.last_activity_at = time.time()
+
+    def validate_token(self, token: str) -> bool:
+        return bool(token) and secrets.compare_digest(token, self.state.session_token)
+
+    def snapshot(self, request_host: str = "") -> dict:
+        now = time.time()
+        elapsed_s = int(now - self.state.started_at) if self.state.started_at else 0
+        dph = self.state.instance.dph if self.state.instance else (
+            self.state.selected_offer.dph if self.state.selected_offer else 0.0
+        )
+        est_cost = round((elapsed_s / 3600.0) * dph, 4) if elapsed_s > 0 and dph > 0 else 0.0
+        base_host = self.settings.public_host or request_host or "localhost"
+        host_only = base_host.split(":")[0]
+        stream_url = (
+            f"{self.state.stream_scheme}://{host_only}:{self.settings.stream_port}/"
+            if self.state.stage == "READY"
+            else None
+        )
+        scheme = "https" if self.settings.tls_enabled else "http"
+        pair_url = f"{scheme}://{host_only}:{self.settings.port}/controller?token={self.state.session_token}"
+        return {
+            "stage": self.state.stage,
+            "progress": self.state.progress,
+            "message": self.state.message,
+            "error": self.state.error,
+            "provider": self.provider.name,
+            "mock_mode": self.settings.mock_mode or self.provider.name == "mock",
+            "session_token": self.state.session_token,
+            "pair_url": pair_url,
+            "stream_url": stream_url,
+            "open_game_requested": self.state.open_game_requested,
+            "elapsed_sec": elapsed_s,
+            "estimated_cost_usd": est_cost,
+            "controllers_connected": self.state.controllers_connected,
+            "input_events": self.input_bridge.events_processed,
+            "last_input": self.input_bridge.last_event,
+            "instance": (
+                {
+                    "id": self.state.instance.instance_id,
+                    "gpu": self.state.instance.gpu_name,
+                    "region": self.state.instance.region,
+                    "dph": self.state.instance.dph,
+                    "status": self.state.instance.status,
+                }
+                if self.state.instance
+                else None
+            ),
+            "ping_ms": self.state.selected_offer.ping_ms if self.state.selected_offer else None,
+        }
+
+    async def startup_sweep(self) -> list[ActiveInstance]:
+        """Check for orphan instances on startup so nothing bills silently."""
+        try:
+            active = await self.provider.list_active()
+            if active:
+                logger.warning("Startup sweep detected %d active instance(s)!", len(active))
+            return active
+        except Exception as exc:
+            logger.warning("Startup sweep skipped due to error: %s", exc)
+            return []
+
+    def start_watchdog(self) -> None:
+        if self._watchdog_task is None or self._watchdog_task.done():
+            self._watchdog_task = asyncio.create_task(self._watchdog_loop())
+
+    async def stop_watchdog(self) -> None:
+        if self._watchdog_task and not self._watchdog_task.done():
+            self._watchdog_task.cancel()
+            try:
+                await self._watchdog_task
+            except asyncio.CancelledError:
+                pass
+
+    async def _watchdog_loop(self) -> None:
+        while True:
+            await asyncio.sleep(30)
+            await self.check_watchdog_once()
+
+    async def check_watchdog_once(self) -> bool:
+        if self.state.stage != "READY" or not self.state.instance:
+            return False
+        now = time.time()
+        idle_s = now - self.state.last_activity_at
+        elapsed_s = (now - self.state.started_at) if self.state.started_at else 0
+        if self.state.controllers_connected == 0 and idle_s >= self.settings.idle_timeout_sec:
+            logger.warning("Watchdog: idle timeout reached (%ds). Destroying instance.", int(idle_s))
+            await self.stop_session(reason="Auto-destroy por ociosidade")
+            return True
+        if elapsed_s >= self.settings.max_session_sec:
+            logger.warning("Watchdog: max session duration reached (%ds). Destroying instance.", int(elapsed_s))
+            await self.stop_session(reason="Auto-destroy por teto máximo de sessão")
+            return True
+        return False
+
+    async def start_session(self, region: Optional[str] = None, max_dph: Optional[float] = None) -> dict:
+        async with self._lock:
+            if self.state.stage == "PAUSED" and self.state.instance:
+                return await self._resume_locked()
+            if self.state.stage not in ("IDLE", "ERROR"):
+                return self.snapshot()
+            self.state.session_token = secrets.token_urlsafe(16)
+            self.state.started_at = time.time()
+            self.touch_activity()
+            self._set_stage("SEARCHING")
+            self._start_task = asyncio.create_task(
+                self._provision_flow(
+                    region=region or self.settings.preferred_region,
+                    max_dph=max_dph or self.settings.max_dph,
+                )
+            )
+            return self.snapshot()
+
+    async def pause_session(self) -> dict:
+        async with self._lock:
+            if not self.state.instance or self.state.stage not in ("READY", "TUNNELING"):
+                return self.snapshot()
+            await self.input_bridge.close()
+            await self._close_stream_tunnel()
+            await self.provider.pause_instance(self.state.instance.instance_id)
+            self.state.instance.status = "exited"
+            self.state.open_game_requested = False
+            self._set_stage("PAUSED", f"GPU pausada ({self.state.instance.gpu_name}). Cobrança de GPU zerada!")
+            return self.snapshot()
+
+    async def resume_session(self) -> dict:
+        async with self._lock:
+            if not self.state.instance or self.state.stage != "PAUSED":
+                return self.snapshot()
+            return await self._resume_locked()
+
+    async def _resume_locked(self) -> dict:
+        assert self.state.instance is not None
+        self.touch_activity()
+        self._set_stage("PROVISIONING", f"Retomando GPU pausada ({self.state.instance.gpu_name})...")
+        self._start_task = asyncio.create_task(self._resume_flow(self.state.instance))
+        return self.snapshot()
+
+    async def _resume_flow(self, inst: ActiveInstance) -> None:
+        try:
+            await self.provider.resume_instance(inst.instance_id)
+            if self.provider.name == "mock":
+                await asyncio.sleep(0.15)
+                await self.input_bridge.connect("127.0.0.1", 22)
+                self._set_stage("READY")
+                return
+            for attempt in range(1, 30):
+                current = await self.provider.get_instance(inst.instance_id)
+                if current:
+                    self.state.instance = current
+                    if current.status == "running" and current.ssh_host and current.ssh_port:
+                        break
+                self._set_stage("PROVISIONING", f"Retomando GPU ({attempt}/30, status={current.status if current else 'pending'})...")
+                await asyncio.sleep(4)
+            else:
+                raise RuntimeError("Timeout retomando instância pausada")
+            ssh_host = self.state.instance.ssh_host
+            ssh_port = self.state.instance.ssh_port
+            self._set_stage("BOOTSTRAPPING", "Reconectando Selkies na GPU retomada...")
+            for attempt in range(1, 20):
+                if await self._probe_remote_selkies(ssh_host, ssh_port):
+                    break
+                await asyncio.sleep(4)
+            else:
+                raise RuntimeError("Timeout aguardando Selkies após retomar")
+            self._set_stage("TUNNELING", "Reabrindo túnel seguro e ponte de controle...")
+            await self._open_stream_tunnel(ssh_host, ssh_port)
+            await self.input_bridge.connect(ssh_host, ssh_port)
+            self.touch_activity()
+            self._set_stage("READY", f"5/5 Retomado! {self.state.instance.gpu_name}")
+        except Exception as exc:
+            logger.exception("Resume flow failed: %s", exc)
+            self._set_stage("ERROR", f"Falha ao retomar GPU: {exc}", error=str(exc))
+
+    async def _provision_flow(self, region: str, max_dph: float) -> None:
+        try:
+            # Step 1: Search offers (preferred region -> fallback US)
+            offers = await self.provider.search_offers(region, max_dph)
+            if not offers and region.upper() != "US":
+                self._set_stage("SEARCHING", "Sem vaga em BR — buscando fallback em US...")
+                offers = await self.provider.search_offers("US", max_dph)
+            if not offers:
+                self._set_stage("ERROR", "Nenhuma GPU disponível dentro do teto de preço.", error="NO_OFFERS")
+                self.state.started_at = None
+                return
+
+            best = offers[0]
+            self.state.selected_offer = best
+            ping_txt = f"{best.ping_ms} ms" if best.ping_ms is not None else "n/a"
+            self._set_stage(
+                "PROVISIONING",
+                f"2/5 Reservando {best.gpu_name} ({best.region}, ${best.dph}/hr, ping {ping_txt})...",
+            )
+
+            # Step 2: Create instance
+            inst = await self.provider.create_instance(best)
+            self.state.instance = inst
+
+            if self.provider.name == "mock":
+                await asyncio.sleep(0.2)
+                self._set_stage("BOOTSTRAPPING")
+                await asyncio.sleep(0.2)
+                self._set_stage("TUNNELING")
+                await self.input_bridge.connect("127.0.0.1", 22)
+                await asyncio.sleep(0.2)
+                self._set_stage("READY")
+                return
+
+            # Wait for running + SSH host/port
+            for attempt in range(1, 45):
+                current = await self.provider.get_instance(inst.instance_id)
+                if current:
+                    self.state.instance = current
+                    if current.status == "running" and current.ssh_host and current.ssh_port:
+                        break
+                self._set_stage(
+                    "PROVISIONING",
+                    f"2/5 Aguardando GPU subir ({attempt}/45, status={current.status if current else 'pending'})...",
+                )
+                await asyncio.sleep(5)
+            else:
+                raise RuntimeError("Timeout aguardando instância ficar running")
+
+            # Step 3: Wait for sshd & Selkies HTTP/HTTPS 200
+            self._set_stage("BOOTSTRAPPING", "3/5 Aguardando SSH e Selkies iniciarem na GPU...")
+            ssh_host = self.state.instance.ssh_host
+            ssh_port = self.state.instance.ssh_port
+            for attempt in range(1, 25):
+                ok = await self._probe_remote_selkies(ssh_host, ssh_port)
+                if ok:
+                    break
+                self._set_stage("BOOTSTRAPPING", f"3/5 Preparando Selkies na GPU ({attempt}/24)...")
+                await asyncio.sleep(5)
+            else:
+                raise RuntimeError("Timeout aguardando Selkies responder na porta 8080")
+
+            # Step 4: Open SSH tunnel (:stream_port -> 127.0.0.1:8080) + InputBridge
+            self._set_stage("TUNNELING", "4/5 Abrindo túnel seguro, ponte de controle e preparando jogo...")
+            await self._open_stream_tunnel(ssh_host, ssh_port)
+            await self.input_bridge.connect(ssh_host, ssh_port)
+
+            if self.settings.auto_launch_app.lower() == "sober":
+                self._set_stage("TUNNELING", "4/5 Instalando e abrindo Sober (Roblox) em tela cheia...")
+                await self._bootstrap_sober_remote(ssh_host, ssh_port)
+
+            # Step 5: Ready!
+            self.state.open_game_requested = False
+            self.touch_activity()
+            self._set_stage("READY", f"5/5 Pronto! {best.gpu_name} ({best.region}, ${best.dph}/hr)")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.exception("Provision flow failed: %s", exc)
+            self._set_stage("ERROR", f"Falha ao preparar GPU: {exc}", error=str(exc))
+            if self.state.instance:
+                try:
+                    await self.provider.destroy_instance(self.state.instance.instance_id)
+                except Exception:
+                    pass
+                self.state.instance = None
+            self.state.started_at = None
+
+    async def _probe_remote_selkies(self, ssh_host: str, ssh_port: int) -> bool:
+        cmd = (
+            "c1=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1:8080/ 2>/dev/null); "
+            "c2=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 2 https://127.0.0.1:8080/ 2>/dev/null); "
+            "if [ \"$c2\" = \"200\" ]; then echo \"READY_HTTPS\"; exit 0; fi; "
+            "if [ \"$c1\" = \"200\" ]; then echo \"READY_HTTP\"; exit 0; fi; "
+            "if [ -x /etc/container-entrypoint.sh ] && ! pgrep -f '[c]ontainer-entrypoint.sh' >/dev/null 2>&1; then "
+            "  unset PUBLIC_KEY SSH_PUBLIC_KEY; "
+            "  nohup env -u PUBLIC_KEY -u SSH_PUBLIC_KEY SELKIES_ENABLE_BASIC_AUTH=false "
+            "  SELKIES_FRAMERATE=60 SELKIES_VIDEO_BITRATE=8000 /etc/container-entrypoint.sh "
+            "  >/var/log/selkies-container.log 2>&1 </dev/null & "
+            "  echo \"STARTED_SELKIES($c1/$c2)\"; "
+            "else echo \"WAITING($c1/$c2) log=$(tail -n 1 /var/log/selkies-container.log 2>/dev/null | tr -dc '[:print:]' | cut -c1-120)\"; fi"
+        )
+        proc = await asyncio.create_subprocess_exec(
+            "ssh",
+            "-i",
+            self.settings.ssh_key,
+            "-o",
+            "StrictHostKeyChecking=no",
+            "-o",
+            "UserKnownHostsFile=/dev/null",
+            "-o",
+            "ConnectTimeout=5",
+            "-p",
+            str(ssh_port),
+            f"root@{ssh_host}",
+            cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=12)
+        except asyncio.TimeoutError:
+            proc.kill()
+            logger.info("Probe Selkies timeout on %s:%s", ssh_host, ssh_port)
+            return False
+        out_txt = stdout.decode("utf-8", errors="ignore").strip()
+        err_txt = stderr.decode("utf-8", errors="ignore").strip().splitlines()
+        last_err = err_txt[-1] if err_txt else ""
+        logger.info("Probe Selkies rc=%s out=%s err=%s", proc.returncode, out_txt, last_err)
+        if proc.returncode == 0 and "READY_HTTPS" in out_txt:
+            self.state.stream_scheme = "https"
+            return True
+        if proc.returncode == 0 and "READY_HTTP" in out_txt:
+            self.state.stream_scheme = "http"
+            return True
+        return False
+
+    async def _open_stream_tunnel(self, ssh_host: str, ssh_port: int) -> None:
+        await self._close_stream_tunnel()
+        self._tunnel_proc = await asyncio.create_subprocess_exec(
+            "ssh",
+            "-i",
+            self.settings.ssh_key,
+            "-o",
+            "StrictHostKeyChecking=no",
+            "-o",
+            "UserKnownHostsFile=/dev/null",
+            "-o",
+            "ServerAliveInterval=15",
+            "-o",
+            "ServerAliveCountMax=3",
+            "-o",
+            "ExitOnForwardFailure=yes",
+            "-N",
+            "-L",
+            f"0.0.0.0:{self.settings.stream_port}:127.0.0.1:8080",
+            "-p",
+            str(ssh_port),
+            f"root@{ssh_host}",
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+
+    async def _bootstrap_sober_remote(self, ssh_host: str, ssh_port: int) -> None:
+        """Install and launch Sober (Roblox) in fullscreen on DISPLAY=:20 (best-effort)."""
+        script = (
+            "export DEBIAN_FRONTEND=noninteractive; "
+            "apt-get update -qq && apt-get install -y -qq flatpak libwebkitgtk-6.0-4 libadwaita-1-0 >/dev/null 2>&1 || true; "
+            "mkdir -p /tmp/sober-flatpak /tmp/sober-data /dev/shm/game-jota-session/app-config/sober /dev/shm/game-jota-session/app-cache; "
+            "export XDG_DATA_HOME=/tmp/sober-flatpak; "
+            "flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo >/dev/null 2>&1 || true; "
+            "flatpak install --user -y --noninteractive flathub org.vinegarhq.Sober >/dev/null 2>&1 || true; "
+            "APP=/tmp/sober-flatpak/flatpak/app/org.vinegarhq.Sober/x86_64/stable/active/files; "
+            "RT=/tmp/sober-flatpak/flatpak/runtime/org.gnome.Platform/x86_64/51/active/files; "
+            "if [ ! -f /.flatpak-info ]; then printf '[Application]\\nname=org.vinegarhq.Sober\\nruntime=runtime/org.gnome.Platform/x86_64/51\\n\\n[Instance]\\ninstance-id=123456789\\nflatpak-version=1.16.0\\napp-path=%s\\nruntime-path=%s\\n\\n[Context]\\nshared=network;ipc;\\nsockets=x11;wayland;fallback-x11;pulseaudio;\\ndevices=dri;all;\\nfeatures=devel;\\n' \"$APP\" \"$RT\" > /.flatpak-info; fi; "
+            "if [ ! -f /dev/shm/game-jota-session/app-config/sober/config.json ]; then printf '{\"allow_gamepad_permission\":true,\"use_opengl\":true,\"enable_hidpi\":true,\"use_libsecret\":false}\\n' > /dev/shm/game-jota-session/app-config/sober/config.json; fi; "
+            "DISPLAY=:20 xhost +local: >/dev/null 2>&1 || true; "
+            "if unshare -r true 2>/dev/null; then "
+            "  nohup env DISPLAY=:20 XDG_CONFIG_HOME=/dev/shm/game-jota-session/app-config XDG_CACHE_HOME=/dev/shm/game-jota-session/app-cache flatpak run org.vinegarhq.Sober >/tmp/sober-auto.log 2>&1 </dev/null & "
+            "elif [ -x \"$APP/bin/sober\" ]; then "
+            "  nohup env -u LD_PRELOAD DISPLAY=:20 FLATPAK_ID=org.vinegarhq.Sober XDG_DATA_HOME=/tmp/sober-data XDG_CONFIG_HOME=/dev/shm/game-jota-session/app-config XDG_CACHE_HOME=/dev/shm/game-jota-session/app-cache XDG_RUNTIME_DIR=/tmp/runtime-ubuntu PATH=\"$APP/bin:$PATH\" LD_LIBRARY_PATH=\"$APP/lib\" \"$APP/bin/sober\" >/tmp/sober-auto.log 2>&1 </dev/null & "
+            "fi; "
+            "sleep 3; DISPLAY=:20 xdotool search --onlyvisible --name 'Sober|Roblox' windowactivate key F11 >/dev/null 2>&1 || true"
+        )
+        proc = await asyncio.create_subprocess_exec(
+            "ssh",
+            "-i",
+            self.settings.ssh_key,
+            "-o",
+            "StrictHostKeyChecking=no",
+            "-o",
+            "UserKnownHostsFile=/dev/null",
+            "-o",
+            "ConnectTimeout=10",
+            "-p",
+            str(ssh_port),
+            f"root@{ssh_host}",
+            script,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        try:
+            await asyncio.wait_for(proc.communicate(), timeout=120)
+        except asyncio.TimeoutError:
+            proc.kill()
+            logger.warning("Sober remote bootstrap timed out (continuing to READY)")
+
+    async def _close_stream_tunnel(self) -> None:
+        if self._tunnel_proc is not None:
+            try:
+                self._tunnel_proc.terminate()
+                await asyncio.wait_for(self._tunnel_proc.wait(), timeout=3)
+            except Exception:
+                try:
+                    self._tunnel_proc.kill()
+                except Exception:
+                    pass
+            finally:
+                self._tunnel_proc = None
+
+    async def stop_session(self, reason: str = "Encerrado pelo usuário") -> dict:
+        async with self._lock:
+            if self._start_task and not self._start_task.done():
+                self._start_task.cancel()
+            self._set_stage("STOPPING", f"{reason} — destruindo GPU...")
+            await self.input_bridge.close()
+            await self._close_stream_tunnel()
+
+            if self.state.instance:
+                try:
+                    await self.provider.destroy_instance(self.state.instance.instance_id)
+                except Exception as exc:
+                    logger.error("Failed to destroy instance %s: %s", self.state.instance.instance_id, exc)
+                self.state.instance = None
+
+            self.state.selected_offer = None
+            self.state.started_at = None
+            self.state.open_game_requested = False
+            self.state.session_token = secrets.token_urlsafe(16)
+            self._set_stage("IDLE", "GPU destruída. Pronto para nova sessão.")
+            return self.snapshot()
+
+    async def panic_destroy_all(self) -> dict:
+        await self.stop_session(reason="Botão de pânico acionado")
+        destroyed: list[str] = []
+        for inst in await self.provider.list_active():
+            try:
+                await self.provider.destroy_instance(inst.instance_id)
+                destroyed.append(inst.instance_id)
+            except Exception as exc:
+                logger.error("Panic destroy failed for %s: %s", inst.instance_id, exc)
+        return {"destroyed_extra": destroyed, "status": self.snapshot()}

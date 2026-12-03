@@ -1,0 +1,195 @@
+from __future__ import annotations
+
+import asyncio
+import time
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from orchestrator.app import create_app
+from orchestrator.config import Settings
+from orchestrator.providers.base import GpuOffer, compute_offer_score
+from orchestrator.providers.mock import MockProvider
+
+
+def _make_test_app(idle_timeout_sec: int = 600):
+    pwa_dir = Path(__file__).resolve().parent.parent.parent / "pwa-controller"
+    settings = Settings(
+        mock_mode=True,
+        provider="mock",
+        idle_timeout_sec=idle_timeout_sec,
+        pwa_dir=pwa_dir,
+    )
+    provider = MockProvider()
+    return create_app(settings=settings, provider=provider), provider
+
+
+def test_deterministic_offer_score_prefers_low_ping_brazil():
+    br = GpuOffer("1", "vastai", "RTX 5060 Ti", "BR", dph=0.1214, reliability=0.985, inet_up=420, inet_down=880, ping_ms=14.0)
+    us = GpuOffer("2", "vastai", "RTX 3060", "US", dph=0.095, reliability=0.99, inet_up=300, inet_down=600, ping_ms=125.0)
+    assert compute_offer_score(br, br.ping_ms) < compute_offer_score(us, us.ping_ms)
+
+
+def test_standby_qr_and_controller_pages():
+    app, _ = _make_test_app()
+    with TestClient(app) as client:
+        assert client.get("/health").status_code == 200
+        assert client.get("/").status_code == 200
+        assert client.get("/controller").status_code == 200
+        assert client.get("/manifest.webmanifest").status_code == 200
+
+        qr = client.get("/api/qr.svg")
+        assert qr.status_code == 200
+        assert "image/svg+xml" in qr.headers["content-type"]
+        assert b"<svg" in qr.content
+
+
+def test_session_lifecycle_and_websocket_controller():
+    app, provider = _make_test_app()
+    with TestClient(app) as client:
+        start_resp = client.post("/api/session/start", json={"region": "BR"})
+        assert start_resp.status_code == 200
+
+        # Wait for mock provision flow to reach READY
+        snap = {}
+        for _ in range(25):
+            snap = client.get("/api/status").json()
+            if snap["stage"] == "READY":
+                break
+            time.sleep(0.1)
+        assert snap["stage"] == "READY"
+        assert snap["progress"] == 100
+        assert snap["instance"] is not None
+        token = snap["session_token"]
+
+        # Invalid token must be rejected
+        try:
+            with client.websocket_connect("/ws/controller?token=wrong-token") as ws:
+                ws.receive_json()
+            assert False, "Expected WebSocket rejection for invalid token"
+        except Exception:
+            pass
+
+        # Valid token sends inputs & ping/pong
+        with client.websocket_connect(f"/ws/controller?token={token}") as ws:
+            hello = ws.receive_json()
+            assert hello["type"] == "hello"
+
+            ws.send_json({"type": "ping", "ts": 12345})
+            pong = ws.receive_json()
+            assert pong["type"] == "pong"
+            assert pong["ts"] == 12345
+
+            ws.send_json({"type": "key", "key": "space", "pressed": True})
+            ws.send_json({"type": "mouse_move", "dx": 15, "dy": -5})
+            ws.send_json({"type": "text", "text": "hello\nrm -rf /"})
+            # Invalid key should be ignored safely
+            ws.send_json({"type": "key", "key": "; id", "pressed": True})
+            ws.send_json({"type": "ping", "ts": 99999})
+            ws.receive_json()
+
+        after = client.get("/api/status").json()
+        assert after["input_events"] == 3
+        assert "\n" not in after["last_input"]
+
+        # Stop must destroy active mock instance
+        stop_resp = client.post("/api/session/stop").json()
+        assert stop_resp["stage"] == "IDLE"
+        assert asyncio.run(provider.list_active()) == []
+
+
+def test_watchdog_destroys_idle_session():
+    app, provider = _make_test_app(idle_timeout_sec=1)
+    with TestClient(app) as client:
+        client.post("/api/session/start", json={"region": "BR"})
+        for _ in range(25):
+            if client.get("/api/status").json()["stage"] == "READY":
+                break
+            time.sleep(0.1)
+        mgr = app.state.manager
+        mgr.state.last_activity_at = time.time() - 10
+        triggered = asyncio.run(mgr.check_watchdog_once())
+        assert triggered is True
+        assert mgr.state.stage == "IDLE"
+        assert asyncio.run(provider.list_active()) == []
+
+
+def test_vastai_create_instance_flags_for_selkies_2_2():
+    from orchestrator.providers.vastai import VastAIProvider
+
+    settings = Settings(mock_mode=False, provider="vastai")
+    provider = VastAIProvider(settings)
+    captured_args: list[list[str]] = []
+
+    async def fake_run(args, stdin_text=None, timeout_s=30):
+        captured_args.append(args)
+        return '{"new_contract": 99999}'
+
+    provider._run_vastai = fake_run  # type: ignore[method-assign]
+    offer = GpuOffer("123", "vastai", "RTX 5060 Ti", "BR", 0.12, 0.99, 400, 800, ping_ms=14.0)
+    inst = asyncio.run(provider.create_instance(offer))
+    assert inst.instance_id == "99999"
+    assert captured_args
+    joined = " ".join(captured_args[0])
+    assert "SELKIES_ENABLE_BASIC_AUTH=false" in joined
+    assert "unset PUBLIC_KEY" in joined
+    assert "SELKIES_ENCODER=nvh264enc" not in joined
+
+
+def test_controller_inlines_apple_touch_icon_base64():
+    app, _ = _make_test_app()
+    with TestClient(app) as client:
+        resp = client.get("/controller")
+        assert resp.status_code == 200
+        assert "data:image/png;base64," in resp.text
+        icon = client.get("/apple-touch-icon.png")
+        assert icon.status_code == 200
+        assert icon.headers["content-type"] == "image/png"
+
+
+def test_ws_stop_session_resets_token_and_destroys_instance():
+    app, provider = _make_test_app()
+    with TestClient(app) as client:
+        client.post("/api/session/start", json={"region": "BR"})
+        for _ in range(25):
+            snap = client.get("/api/status").json()
+            if snap["stage"] == "READY":
+                break
+            time.sleep(0.1)
+        old_token = snap["session_token"]
+        with client.websocket_connect(f"/ws/controller?token={old_token}") as ws:
+            ws.receive_json()
+            ws.send_json({"type": "stop_session"})
+            msg = ws.receive_json()
+            assert msg["type"] == "status"
+            assert msg["status"]["stage"] == "IDLE"
+        after = client.get("/api/status").json()
+        assert after["stage"] == "IDLE"
+        assert after["session_token"] != old_token
+        assert asyncio.run(provider.list_active()) == []
+
+
+def test_pause_and_resume_session():
+    app, provider = _make_test_app()
+    with TestClient(app) as client:
+        client.post("/api/session/start", json={"region": "BR"})
+        for _ in range(25):
+            if client.get("/api/status").json()["stage"] == "READY":
+                break
+            time.sleep(0.1)
+
+        paused = client.post("/api/session/pause").json()
+        assert paused["stage"] == "PAUSED"
+        assert len(asyncio.run(provider.list_active())) == 1
+
+        client.post("/api/session/resume")
+        for _ in range(25):
+            if client.get("/api/status").json()["stage"] == "READY":
+                break
+            time.sleep(0.1)
+        assert client.get("/api/status").json()["stage"] == "READY"
+
+        client.post("/api/session/stop")
+        assert asyncio.run(provider.list_active()) == []
+
+
