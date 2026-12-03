@@ -1,0 +1,48 @@
+# Documentação interna, contexto e relatórios locais
+docs/
+RELATORIO-*.md
+AGENTS.md
+
+# Segredos, credenciais, chaves e cofres
+.secrets/
+aws-config/
+.env
+.env.*
+*.pem
+*.key
+*.age
+*.jks
+*.p12
+*.kdbx
+*vast_api_key*
+vault.tar.*
+
+# Temporários e scratch
+.scratch/
+*.log
+*.tmp
+*.bak
+*.swp
+*~
+.DS_Store
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Node / React Native for Vega
+node_modules/
+build/
+dist/
+*.vpkg
+buildinfo.json
+.metro-health-check*
+
+# IDEs / Editores
+.vscode/
+.idea/
