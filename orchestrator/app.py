@@ -8,6 +8,7 @@ from typing import Optional
 
 import qrcode
 import qrcode.image.svg
+from qrcode.image.pil import PilImage
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -145,6 +146,27 @@ def create_app(
         buf = io.BytesIO()
         img.save(buf)
         return Response(content=buf.getvalue(), media_type="image/svg+xml")
+
+    @app.get("/api/qr.png")
+    async def api_qr_png(request: Request):
+        """QR em PNG (a TV Vega não precisa de lib de QR; só baixa a imagem)."""
+        snap = manager.snapshot(request_host=request.headers.get("host", ""))
+        qr = qrcode.QRCode(
+            version=None,
+            error_correction=qrcode.constants.ERROR_CORRECT_M,
+            box_size=8,
+            border=2,
+        )
+        qr.add_data(snap["pair_url"])
+        qr.make(fit=True)
+        img = qr.make_image(image_factory=PilImage, fill_color="black", back_color="white")
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        return Response(
+            content=buf.getvalue(),
+            media_type="image/png",
+            headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+        )
 
     @app.post("/api/session/start")
     async def api_start(req: StartRequest, request: Request):

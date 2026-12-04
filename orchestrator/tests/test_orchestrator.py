@@ -43,6 +43,11 @@ def test_standby_qr_and_controller_pages():
         assert "image/svg+xml" in qr.headers["content-type"]
         assert b"<svg" in qr.content
 
+        qr_png = client.get("/api/qr.png")
+        assert qr_png.status_code == 200
+        assert qr_png.headers["content-type"] == "image/png"
+        assert qr_png.content.startswith(b"\x89PNG")
+
 
 def test_session_lifecycle_and_websocket_controller():
     app, provider = _make_test_app()
@@ -118,10 +123,10 @@ def test_watchdog_destroys_idle_session():
         assert asyncio.run(provider.list_active()) == []
 
 
-def test_vastai_create_instance_flags_for_selkies_2_2():
+def test_vastai_docker_usa_imagem_do_console_e_onstart_com_sshd():
     from orchestrator.providers.vastai import VastAIProvider
 
-    settings = Settings(mock_mode=False, provider="vastai", runtime_mode="container")
+    settings = Settings(mock_mode=False, provider="vastai", runtime_mode="docker")
     provider = VastAIProvider(settings)
     captured_args: list[list[str]] = []
 
@@ -135,9 +140,59 @@ def test_vastai_create_instance_flags_for_selkies_2_2():
     assert inst.instance_id == "99999"
     assert captured_args
     joined = " ".join(captured_args[0])
-    assert "SELKIES_ENABLE_BASIC_AUTH=false" in joined
+    assert "ghcr.io/fernandes-yuri/game-jota-console:latest" in joined
+    assert "--onstart-cmd" in captured_args[0]
+    assert "/opt/game-jota/bin/console-entrypoint.sh" in joined
     assert "unset PUBLIC_KEY" in joined
+    assert "SELKIES_ENABLE_BASIC_AUTH=false" in joined
+    assert "--ssh" in captured_args[0] and "--direct" in captured_args[0]
     assert "SELKIES_ENCODER=nvh264enc" not in joined
+
+
+def test_search_offers_prioriza_br_e_exige_host_verificado():
+    from orchestrator.providers.vastai import VastAIProvider
+
+    settings = Settings(mock_mode=False, provider="vastai", runtime_mode="docker", require_verified=True)
+    provider = VastAIProvider(settings)
+    captured: list[list[str]] = []
+
+    async def fake_run(args, stdin_text=None, timeout_s=30):
+        captured.append(args)
+        return "[]"
+
+    provider._run_vastai = fake_run  # type: ignore[method-assign]
+    asyncio.run(provider.search_offers("BR", 0.25))
+    query = captured[0][2]
+    assert "geolocation=BR" in query
+    assert "verified=true" in query
+    assert "dph<=0.25" in query
+
+
+def test_stream_target_do_proxy_e_stream_url_http_8088(tmp_path):
+    settings = Settings(
+        mock_mode=True,
+        provider="mock",
+        stream_target_file=tmp_path / "stream-target.json",
+        public_host="192.0.2.10",
+    )
+    app = create_app(settings=settings, provider=MockProvider())
+    manager = app.state.manager
+
+    manager.state.stream_scheme = "https"
+    manager._write_stream_target()
+    import json
+
+    payload = json.loads(settings.stream_target_file.read_text())
+    assert payload == {"scheme": "https", "host": "127.0.0.1", "port": settings.stream_tunnel_port}
+
+    # stream_url exposto para a TV usa SEMPRE o proxy HTTP :8088
+    manager.state.stage = "READY"
+    snap = manager.snapshot()
+    assert snap["stream_url"] == f"http://192.0.2.10:{settings.stream_port}/"
+    assert snap["stream_upstream_scheme"] == "https"
+
+    manager._clear_stream_target()
+    assert not settings.stream_target_file.exists()
 
 
 def test_controller_inlines_apple_touch_icon_base64():

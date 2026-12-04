@@ -78,8 +78,9 @@ class VastAIProvider(CloudProvider):
         if region and region.upper() != "ANY":
             geo_filter = f"geolocation={region} "
         vm_filter = "vms_enabled=true " if is_vm else ""
+        verified_filter = "verified=true " if self.settings.require_verified else ""
         query = (
-            f"{geo_filter}{vm_filter}rentable=true num_gpus=1 "
+            f"{geo_filter}{vm_filter}{verified_filter}rentable=true num_gpus=1 "
             f"reliability>={self.settings.min_reliability} "
             f"inet_up>={self.settings.min_inet_up} "
             f"inet_down>={self.settings.min_inet_down} "
@@ -153,18 +154,23 @@ class VastAIProvider(CloudProvider):
                 dph=offer.dph,
             )
 
+        # No tipo de lançamento SSH o Vast.ai executa o --onstart-cmd e NÃO o
+        # ENTRYPOINT da imagem: ele precisa subir o sshd e o console (Selkies +
+        # Hub) em background. A imagem já traz openssh-server + xdotool + rclone.
         onstart = (
             "export DEBIAN_FRONTEND=noninteractive; "
-            "if [ ! -x /usr/sbin/sshd ]; then apt-get update -qq && apt-get install -y -qq openssh-server >/dev/null; fi; "
-            "mkdir -p /run/sshd; chown root:root /run/sshd; chmod 755 /run/sshd; "
+            "mkdir -p /run/sshd /var/log/game-jota; "
+            "chown root:root /run/sshd; chmod 755 /run/sshd; "
             "ssh-keygen -A >/dev/null 2>&1 || true; "
             "chmod 644 /etc/ssh/ssh_config.d/* 2>/dev/null || true; "
-            "/usr/sbin/sshd; "
-            "if [ -x /etc/container-entrypoint.sh ]; then "
-            "unset PUBLIC_KEY SSH_PUBLIC_KEY; "
-            "nohup env -u PUBLIC_KEY -u SSH_PUBLIC_KEY SELKIES_ENABLE_BASIC_AUTH=false "
-            "SELKIES_FRAMERATE=60 SELKIES_VIDEO_BITRATE=8000 /etc/container-entrypoint.sh "
-            ">/var/log/selkies-container.log 2>&1 </dev/null & fi"
+            "if ! pgrep -x sshd >/dev/null 2>&1; then /usr/sbin/sshd 2>/dev/null || true; fi; "
+            "if ! pgrep -f '[c]ontainer-entrypoint.sh' >/dev/null 2>&1; then "
+            "  unset PUBLIC_KEY SSH_PUBLIC_KEY; "
+            "  nohup env -u PUBLIC_KEY -u SSH_PUBLIC_KEY SELKIES_ENABLE_BASIC_AUTH=false "
+            "  SELKIES_FRAMERATE=60 SELKIES_VIDEO_BITRATE=12000 "
+            "  /opt/game-jota/bin/console-entrypoint.sh "
+            "  >/var/log/game-jota/console.log 2>&1 </dev/null & "
+            "fi"
         )
         raw = await self._run_vastai(
             [
@@ -172,18 +178,18 @@ class VastAIProvider(CloudProvider):
                 "instance",
                 offer.offer_id,
                 "--image",
-                self.settings.selkies_image,
+                self.settings.console_image,
                 "--disk",
                 str(self.settings.disk_gb),
                 "--ssh",
                 "--direct",
                 "--cancel-unavail",
                 "--label",
-                "game-jota-session",
+                "game-jota-console",
                 "--onstart-cmd",
                 onstart,
                 "--env",
-                "-e SELKIES_ENABLE_BASIC_AUTH=false -e SELKIES_ENABLE_RESIZE=true -e SELKIES_FRAMERATE=60 -e SELKIES_VIDEO_BITRATE=8000",
+                "-e SELKIES_ENABLE_BASIC_AUTH=false -e SELKIES_ENABLE_RESIZE=true -e SELKIES_FRAMERATE=60 -e SELKIES_VIDEO_BITRATE=12000",
                 "--raw",
             ]
         )
