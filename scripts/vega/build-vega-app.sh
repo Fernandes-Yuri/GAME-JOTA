@@ -50,9 +50,13 @@ export PATH="$VEGA_SDK_PATH/bin:$PATH"
 # URL do jota vai embutida no bundle (build-time). O arquivo é restaurado ao
 # final para nunca versionar IP da LAN.
 CONFIG_FILE="$APP_DIR/src/build-config.ts"
-ORIGINAL_CONFIG="$(cat "$CONFIG_FILE")"
+# Backup em arquivo (não em variável de shell: command substitution remove o
+# newline final e deixaria o working tree sujo após o build).
+CONFIG_BACKUP="$(mktemp)"
+cp "$CONFIG_FILE" "$CONFIG_BACKUP"
 restore_config() {
-  printf '%s' "$ORIGINAL_CONFIG" >"$CONFIG_FILE"
+  cp "$CONFIG_BACKUP" "$CONFIG_FILE"
+  rm -f "$CONFIG_BACKUP"
 }
 trap restore_config EXIT INT TERM
 

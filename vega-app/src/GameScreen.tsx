@@ -5,23 +5,59 @@ import type {
   WebViewNavigationEvent,
 } from '@amazon-devices/webview/dist/types/WebViewTypes';
 import * as React from 'react';
-import {StyleSheet, View} from 'react-native';
+import {StyleSheet, Text, View} from 'react-native';
 
 interface GameScreenProps {
   /** URL HTTP do proxy local que encaminha o Selkies da GPU. */
   url: string;
 }
 
+/** Recarga o WebView depois de 3s (túnel/Selkies ainda subindo). */
+export const GAME_RETRY_MS = 3000;
+/** Limite de recargas automáticas antes de deixar o App decidir (fallback). */
+export const GAME_MAX_RETRIES = 5;
+
 /**
  * Tela 2 — Jogo em tela cheia.
  *
  * Quando a sessão chega em READY, a UI de standby é DESMONTADA e sobra somente
  * o `com.amazon.webview` fullscreen com vídeo e áudio do Selkies.
- * Nenhum timer/HUD próprio aqui: o polling mínimo fica no App.
+ * O polling de sessão fica no App; aqui só cuidamos de auto-recuperação do
+ * WebView (túnel abriu mas a página ainda não respondeu, queda de rede curta).
+ *
+ * Orçamento de RAM: nenhum HUD/timer recorrente — apenas um `View`/`Text`
+ * enquanto a recarga está em andamento.
  */
 export const GameScreen = React.memo(
   ({url}: GameScreenProps): React.ReactElement => {
+    const [attempt, setAttempt] = React.useState(0);
+    const [reconnecting, setReconnecting] = React.useState(false);
+    const retryTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    const clearRetryTimer = React.useCallback(() => {
+      if (retryTimer.current) {
+        clearTimeout(retryTimer.current);
+        retryTimer.current = null;
+      }
+    }, []);
+
+    const scheduleRetry = React.useCallback(() => {
+      setReconnecting(true);
+      if (attempt >= GAME_MAX_RETRIES) {
+        console.warn('[GAME-JOTA] webview: limite de recargas atingido');
+        return;
+      }
+      clearRetryTimer();
+      retryTimer.current = setTimeout(() => {
+        retryTimer.current = null;
+        setAttempt(value => value + 1);
+      }, GAME_RETRY_MS);
+    }, [attempt, clearRetryTimer]);
+
+    React.useEffect(() => clearRetryTimer, [clearRetryTimer]);
+
     const handleLoad = React.useCallback((_event: WebViewNavigationEvent) => {
+      setReconnecting(false);
       console.info('[GAME-JOTA] player carregado');
     }, []);
 
@@ -32,8 +68,9 @@ export const GameScreen = React.memo(
         console.error(
           `[GAME-JOTA] webview onError (${code}: ${failedUrl}) ${description}`,
         );
+        scheduleRetry();
       },
-      [],
+      [scheduleRetry],
     );
 
     const handleHttpError = React.useCallback(
@@ -43,13 +80,23 @@ export const GameScreen = React.memo(
         console.error(
           `[GAME-JOTA] webview onHttpError (${statusCode}: ${failedUrl}) ${description} main=${isMainFrame}`,
         );
+        // Só recarrega a página principal; sub-recursos podem falhar sozinhos.
+        if (isMainFrame) {
+          scheduleRetry();
+        }
       },
-      [],
+      [scheduleRetry],
     );
+
+    const sourceUri =
+      attempt > 0
+        ? `${url}${url.indexOf('?') >= 0 ? '&' : '?'}retry=${attempt}`
+        : url;
 
     return (
       <View style={styles.container}>
         <WebView
+          key={attempt}
           style={styles.webview}
           allowSystemKeyEvents
           allowsDefaultMediaControl
@@ -58,11 +105,16 @@ export const GameScreen = React.memo(
           javaScriptEnabled
           mediaPlaybackRequiresUserAction={false}
           mixedContentMode="compatibility"
-          source={{uri: url}}
+          source={{uri: sourceUri}}
           onLoad={handleLoad}
           onError={handleError}
           onHttpError={handleHttpError}
         />
+        {reconnecting ? (
+          <View pointerEvents="none" style={styles.overlay}>
+            <Text style={styles.overlayText}>Reconectando ao jota…</Text>
+          </View>
+        ) : null}
       </View>
     );
   },
@@ -71,4 +123,21 @@ export const GameScreen = React.memo(
 const styles = StyleSheet.create({
   container: {flex: 1, backgroundColor: '#000000'},
   webview: {flex: 1, backgroundColor: '#000000'},
+  overlay: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 24,
+    alignItems: 'center',
+  },
+  overlayText: {
+    color: '#c8d0e4',
+    backgroundColor: 'rgba(5, 7, 13, 0.82)',
+    fontSize: 16,
+    fontWeight: '600',
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
 });
