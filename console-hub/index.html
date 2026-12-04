@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>GAME-JOTA Console</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <div><span class="brand">GAME·JOTA</span><span class="subtitle">Seu console na nuvem</span></div>
+    <div class="status"><span></span> Pronto para jogar</div>
+  </header>
+  <main>
+    <h1>Escolha um jogo</h1>
+    <section class="grid" aria-label="Jogos e serviços">
+      <button data-app="poki"><b>🕹️</b><strong>Poki</strong><small>Jogos sem anúncios</small></button>
+      <button data-app="crazygames"><b>🚀</b><strong>CrazyGames</strong><small>Jogos WebGL</small></button>
+      <button data-app="kogama"><b>🌎</b><strong>KoGaMa</strong><small>Mundos 3D</small></button>
+      <button data-app="supertuxkart"><b>🏎️</b><strong>SuperTuxKart</strong><small>Corrida 3D</small></button>
+      <button data-app="luanti"><b>⛏️</b><strong>Luanti</strong><small>Construa e explore</small></button>
+    </section>
+    <div class="library-title"><h2>Emuladores · Meus Jogos</h2><button id="refresh">↻ Atualizar</button></div>
+    <section id="library" class="grid library"><p class="empty">Procurando jogos sincronizados…</p></section>
+  </main>
+  <footer>Use o controle do iPhone · Toque em 🏠 Hub para voltar</footer>
+  <script src="/app.js"></script>
+</body>
+</html>
