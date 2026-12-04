@@ -288,6 +288,52 @@ def test_ws_stop_session_resets_token_and_destroys_instance():
         assert asyncio.run(provider.list_active()) == []
 
 
+def test_watchdog_destroi_gpu_pausada_apos_timeout():
+    pwa_dir = Path(__file__).resolve().parent.parent.parent / "pwa-controller"
+    settings = Settings(
+        mock_mode=True, provider="mock", paused_timeout_sec=60, pwa_dir=pwa_dir
+    )
+    provider = MockProvider()
+    app = create_app(settings=settings, provider=provider)
+    with TestClient(app) as client:
+        client.post("/api/session/start", json={"region": "BR"})
+        for _ in range(25):
+            if client.get("/api/status").json()["stage"] == "READY":
+                break
+            time.sleep(0.1)
+        paused = client.post("/api/session/pause").json()
+        assert paused["stage"] == "PAUSED"
+        assert "paused_sec" in paused
+        mgr = app.state.manager
+        # 2 min pausada com limite de 1 min → watchdog destrói (disco cobrando)
+        mgr.state.paused_at = time.time() - 120
+        assert asyncio.run(mgr.check_watchdog_once()) is True
+        assert mgr.state.stage == "IDLE"
+        assert mgr.state.paused_at is None
+        assert asyncio.run(provider.list_active()) == []
+
+
+def test_watchdog_preserva_gpu_pausada_recente():
+    pwa_dir = Path(__file__).resolve().parent.parent.parent / "pwa-controller"
+    settings = Settings(
+        mock_mode=True, provider="mock", paused_timeout_sec=600, pwa_dir=pwa_dir
+    )
+    provider = MockProvider()
+    app = create_app(settings=settings, provider=provider)
+    with TestClient(app) as client:
+        client.post("/api/session/start", json={"region": "BR"})
+        for _ in range(25):
+            if client.get("/api/status").json()["stage"] == "READY":
+                break
+            time.sleep(0.1)
+        client.post("/api/session/pause")
+        mgr = app.state.manager
+        mgr.state.paused_at = time.time() - 10
+        assert asyncio.run(mgr.check_watchdog_once()) is False
+        assert mgr.state.stage == "PAUSED"
+        client.post("/api/session/stop")
+
+
 def test_pause_and_resume_session():
     app, provider = _make_test_app()
     with TestClient(app) as client:
