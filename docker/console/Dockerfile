@@ -78,6 +78,9 @@ RUN chmod 0755 /opt/game-jota/bin/* \
 
 ENV GAME_JOTA_LIBRARY_ROOT=/mnt/game-jota \
     GAME_JOTA_HUB_URL=http://127.0.0.1:8090 \
+    SELKIES_MODE=websockets \
+    SELKIES_ENABLE_BASIC_AUTH=false \
+    SELKIES_ENABLE_RESIZE=true \
     SELKIES_FRAMERATE=60 \
     SELKIES_VIDEO_BITRATE=12000
 

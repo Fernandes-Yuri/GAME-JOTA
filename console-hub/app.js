@@ -52,4 +52,6 @@
 
   document.getElementById("refresh").addEventListener("click", refresh);
   refresh();
+  // O sync do R2 pode terminar depois do boot do hub: recarrega a biblioteca.
+  window.setInterval(refresh, 15000);
 }());

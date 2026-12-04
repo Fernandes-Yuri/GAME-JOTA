@@ -145,6 +145,7 @@ def test_vastai_docker_usa_imagem_do_console_e_onstart_com_sshd():
     assert "/opt/game-jota/bin/console-entrypoint.sh" in joined
     assert "unset PUBLIC_KEY" in joined
     assert "SELKIES_ENABLE_BASIC_AUTH=false" in joined
+    assert "SELKIES_MODE=websockets" in joined
     assert "--ssh" in captured_args[0] and "--direct" in captured_args[0]
     assert "SELKIES_ENCODER=nvh264enc" not in joined
 

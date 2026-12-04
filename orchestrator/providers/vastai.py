@@ -167,6 +167,7 @@ class VastAIProvider(CloudProvider):
             "if ! pgrep -f '[c]ontainer-entrypoint.sh' >/dev/null 2>&1; then "
             "  unset PUBLIC_KEY SSH_PUBLIC_KEY; "
             "  nohup env -u PUBLIC_KEY -u SSH_PUBLIC_KEY SELKIES_ENABLE_BASIC_AUTH=false "
+  "SELKIES_MODE=websockets "
             "  SELKIES_FRAMERATE=60 SELKIES_VIDEO_BITRATE=12000 "
             "  /opt/game-jota/bin/console-entrypoint.sh "
             "  >/var/log/game-jota/console.log 2>&1 </dev/null & "
@@ -189,7 +190,7 @@ class VastAIProvider(CloudProvider):
                 "--onstart-cmd",
                 onstart,
                 "--env",
-                "-e SELKIES_ENABLE_BASIC_AUTH=false -e SELKIES_ENABLE_RESIZE=true -e SELKIES_FRAMERATE=60 -e SELKIES_VIDEO_BITRATE=12000",
+                "-e SELKIES_ENABLE_BASIC_AUTH=false -e SELKIES_MODE=websockets -e SELKIES_ENABLE_RESIZE=true -e SELKIES_FRAMERATE=60 -e SELKIES_VIDEO_BITRATE=12000",
                 "--raw",
             ]
         )
