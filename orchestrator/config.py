@@ -27,6 +27,12 @@ class Settings:
     # Instância apenas "pausada" (stop) continua cobrando disco no Vast.ai.
     # Depois deste tempo o watchdog destrói a instância automaticamente.
     paused_timeout_sec: int = int(os.getenv("GAME_JOTA_PAUSED_TIMEOUT_MIN", "30")) * 60
+    # Ao subir o serviço, destrói instâncias órfãs do próprio projeto (uma
+    # sessão não é recuperável após restart: túnel/estado foram perdidos e a
+    # GPU continuaria cobrando). Cargas de outros labels nunca são tocadas.
+    destroy_orphans_on_start: bool = os.getenv(
+        "GAME_JOTA_DESTROY_ORPHANS_ON_START", "true"
+    ).lower() in ("1", "true", "yes")
     max_session_sec: int = int(os.getenv("GAME_JOTA_MAX_SESSION_MIN", "150")) * 60
     disk_gb: int = int(os.getenv("GAME_JOTA_DISK_GB", "40"))
     vm_image: str = os.getenv("GAME_JOTA_VM_IMAGE", "docker.io/vastai/kvm:ubuntu_terminal")

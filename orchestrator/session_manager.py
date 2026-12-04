@@ -132,15 +132,52 @@ class SessionManager:
         }
 
     async def startup_sweep(self) -> list[ActiveInstance]:
-        """Check for orphan instances on startup so nothing bills silently."""
+        """Destrói instâncias órfãs do GAME-JOTA ao subir (nada pode cobrar em silêncio).
+
+        Uma sessão não sobrevive ao restart do orquestrador (túnel/InputBridge/
+        estado são perdidos), então manter a GPU viva só geraria cobrança. Só
+        instâncias com label ``game-jota*`` são destruídas; cargas de outros
+        labels são apenas reportadas.
+        """
         try:
             active = await self.provider.list_active()
-            if active:
-                logger.warning("Startup sweep detected %d active instance(s)!", len(active))
-            return active
         except Exception as exc:
             logger.warning("Startup sweep skipped due to error: %s", exc)
             return []
+        if not active:
+            return []
+        ours = [inst for inst in active if str(inst.label).startswith("game-jota")]
+        others = [inst for inst in active if inst not in ours]
+        if others:
+            logger.warning(
+                "Startup sweep: %d instância(s) de outros labels NÃO serão tocadas: %s",
+                len(others),
+                [inst.instance_id for inst in others],
+            )
+        survivors = list(others)
+        if not ours:
+            return survivors
+        if not self.settings.destroy_orphans_on_start:
+            logger.warning(
+                "Startup sweep: %d órfã(s) do GAME-JOTA detectada(s) (auto-destroy desligado): %s",
+                len(ours),
+                [inst.instance_id for inst in ours],
+            )
+            return active
+        for inst in ours:
+            try:
+                await self.provider.destroy_instance(inst.instance_id)
+                logger.warning(
+                    "Startup sweep: órfã %s destruída (label=%s)",
+                    inst.instance_id,
+                    inst.label,
+                )
+            except Exception as exc:
+                logger.error(
+                    "Startup sweep: falha ao destruir órfã %s: %s", inst.instance_id, exc
+                )
+                survivors.append(inst)
+        return survivors
 
     def start_watchdog(self) -> None:
         if self._watchdog_task is None or self._watchdog_task.done():
