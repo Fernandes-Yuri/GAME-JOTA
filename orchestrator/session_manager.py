@@ -131,6 +131,24 @@ class SessionManager:
             "ping_ms": self.state.selected_offer.ping_ms if self.state.selected_offer else None,
         }
 
+    async def _list_active_with_retry(
+        self, attempts: int = 2, delay_s: float = 0.5
+    ) -> Optional[list[ActiveInstance]]:
+        """Lista instâncias com retry curto (CLI/API pode falhar na hora)."""
+        for attempt in range(1, attempts + 1):
+            try:
+                return await self.provider.list_active()
+            except Exception as exc:
+                logger.warning(
+                    "Falha ao listar instâncias (tentativa %d/%d): %s",
+                    attempt,
+                    attempts,
+                    exc,
+                )
+                if attempt < attempts:
+                    await asyncio.sleep(delay_s)
+        return None
+
     async def startup_sweep(self) -> list[ActiveInstance]:
         """Destrói instâncias órfãs do GAME-JOTA ao subir (nada pode cobrar em silêncio).
 
@@ -139,10 +157,9 @@ class SessionManager:
         instâncias com label ``game-jota*`` são destruídas; cargas de outros
         labels são apenas reportadas.
         """
-        try:
-            active = await self.provider.list_active()
-        except Exception as exc:
-            logger.warning("Startup sweep skipped due to error: %s", exc)
+        active = await self._list_active_with_retry()
+        if active is None:
+            logger.warning("Startup sweep: não foi possível listar instâncias — abortado")
             return []
         if not active:
             return []
@@ -753,10 +770,8 @@ class SessionManager:
         Só considera labels do próprio projeto (``game-jota*``); nunca toca em
         outras cargas do usuário. Executado no stop e no caminho de erro.
         """
-        try:
-            active = await self.provider.list_active()
-        except Exception as exc:
-            logger.warning("Sweep de órfãos: falha ao listar instâncias (%s)", exc)
+        active = await self._list_active_with_retry()
+        if active is None:
             return []
         destroyed: list[str] = []
         for inst in active:

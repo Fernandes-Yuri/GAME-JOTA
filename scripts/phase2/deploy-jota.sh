@@ -75,6 +75,10 @@ set_env GAME_JOTA_PUBLIC_HOST "$LAN_IP"
 set_env GAME_JOTA_CONSOLE_IMAGE ghcr.io/fernandes-yuri/game-jota-console:latest
 # Hub do console sobe pelo autostart da imagem; Sober fica opt-in.
 set_env GAME_JOTA_AUTO_LAUNCH none
+# Segurança financeira explícita: GPU pausada é destruída após 30 min e
+# órfãs do projeto são destruídas ao subir o serviço (nunca cargas de terceiros).
+set_env GAME_JOTA_PAUSED_TIMEOUT_MIN 30
+set_env GAME_JOTA_DESTROY_ORPHANS_ON_START true
 sed -i "/^GAME_JOTA_LOCAL_WATCHDOG=/d" "$ENV_FILE"
 chmod 600 "$ENV_FILE"
 
