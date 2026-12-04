@@ -49,6 +49,21 @@ jobs:
           echo "url=$url" >> "$GITHUB_OUTPUT"
           echo "sha256=${digest#sha256:}" >> "$GITHUB_OUTPUT"
 
+      - name: Resolve official PPSSPP AppImage
+        id: ppsspp
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          release="$(gh api repos/hrydgard/ppsspp/releases/latest)"
+          asset="$(jq -c '[.assets[] | select(.name | test("anylinux-x86_64\\.AppImage$"))][0]' <<<"$release")"
+          url="$(jq -r '.browser_download_url' <<<"$asset")"
+          digest="$(jq -r '.digest // empty' <<<"$asset")"
+          test -n "$url"
+          test "${digest#sha256:}" != "$digest"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "sha256=${digest#sha256:}" >> "$GITHUB_OUTPUT"
+
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
@@ -77,6 +92,8 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             UBOL_VERSION=${{ env.UBOL_VERSION }}
+            PPSSPP_URL=${{ steps.ppsspp.outputs.url }}
+            PPSSPP_SHA256=${{ steps.ppsspp.outputs.sha256 }}
             RPCS3_URL=${{ steps.rpcs3.outputs.url }}
             RPCS3_SHA256=${{ steps.rpcs3.outputs.sha256 }}
           cache-from: type=gha

@@ -2,6 +2,8 @@ FROM ghcr.io/selkies-project/selkies/desktop:2.2.1-ubuntu26.04
 
 ARG DEBIAN_FRONTEND=noninteractive
 ARG UBOL_VERSION
+ARG PPSSPP_URL
+ARG PPSSPP_SHA256
 ARG RPCS3_URL
 ARG RPCS3_SHA256
 
@@ -15,7 +17,7 @@ SHELL ["/usr/bin/fakeroot", "--", "/bin/sh", "-c"]
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates curl jq luanti luanti-game-minetest \
-        openssh-server pcsx2 ppsspp ppsspp-sdl python3 rclone supertuxkart \
+        openssh-server pcsx2 python3 rclone supertuxkart \
         unzip wget wmctrl xdotool \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /opt/game-jota/bin /opt/game-jota/extensions/ubolite \
@@ -30,6 +32,17 @@ RUN test -n "${UBOL_VERSION}" \
     && unzip -q /tmp/ubolite.zip -d /opt/game-jota/extensions/ubolite \
     && rm -f /tmp/ubolite.zip \
     && test -f /opt/game-jota/extensions/ubolite/manifest.json
+
+# PPSSPP não está no Ubuntu 26.04; usamos o AppImage oficial verificado.
+RUN test -n "${PPSSPP_URL}" \
+    && test -n "${PPSSPP_SHA256}" \
+    && curl --fail --location --retry 3 "${PPSSPP_URL}" -o /opt/game-jota/bin/ppsspp.AppImage \
+    && echo "${PPSSPP_SHA256}  /opt/game-jota/bin/ppsspp.AppImage" | sha256sum -c - \
+    && chmod 0755 /opt/game-jota/bin/ppsspp.AppImage \
+    && printf '#!/bin/sh\nexec /opt/game-jota/bin/ppsspp.AppImage --appimage-extract-and-run "$@"\n' \
+      > /opt/game-jota/bin/ppsspp \
+    && chmod 0755 /opt/game-jota/bin/ppsspp \
+    && ln -s /opt/game-jota/bin/ppsspp /usr/local/bin/ppsspp
 
 # RPCS3 não publica pacote estável no Ubuntu; usamos AppImage oficial verificada.
 RUN test -n "${RPCS3_URL}" \
