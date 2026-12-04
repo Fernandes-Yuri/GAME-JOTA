@@ -10,6 +10,7 @@ from typing import Optional
 from orchestrator.config import Settings
 from orchestrator.input_bridge import InputBridge
 from orchestrator.providers.base import ActiveInstance, CloudProvider, GpuOffer
+from orchestrator.r2_sync import R2Sync
 
 logger = logging.getLogger("game-jota.session")
 
@@ -52,6 +53,7 @@ class SessionManager:
             mock_mode=settings.mock_mode or provider.name == "mock",
             vm_mode=settings.runtime_mode.lower() == "vm",
         )
+        self.r2_sync = R2Sync(settings)
         self._tunnel_proc: Optional[asyncio.subprocess.Process] = None
         self._start_task: Optional[asyncio.Task] = None
         self._watchdog_task: Optional[asyncio.Task] = None
@@ -185,6 +187,9 @@ class SessionManager:
                 return self.snapshot()
             await self.input_bridge.close()
             await self._close_stream_tunnel()
+            await self._r2_upload_best_effort_for_instance(
+                "Pausando GPU — salvando saves no R2"
+            )
             await self.provider.pause_instance(self.state.instance.instance_id)
             self.state.instance.status = "exited"
             self.state.open_game_requested = False
@@ -231,6 +236,7 @@ class SessionManager:
                 await asyncio.sleep(4)
             else:
                 raise RuntimeError("Timeout aguardando Selkies após retomar")
+            await self._r2_install_best_effort(ssh_host, ssh_port)
             self._set_stage("TUNNELING", "Reabrindo túnel seguro e ponte de controle...")
             await self._open_stream_tunnel(ssh_host, ssh_port)
             await self.input_bridge.connect(ssh_host, ssh_port)
@@ -308,7 +314,18 @@ class SessionManager:
                 self._set_stage("BOOTSTRAPPING", "3/5 Executando bootstrap universal (Docker + Selkies + Sober em RAM)...")
                 await self._run_vm_bootstrap(ssh_host, ssh_port)
             else:
-                self._set_stage("BOOTSTRAPPING", "3/5 Aguardando SSH e Selkies iniciarem na GPU...")
+                # Ordem exigida na Fase 3: SSH -> credenciais em runtime -> R2
+                # -> Selkies/túnel. O R2 é best-effort: nunca impede a sessão.
+                self._set_stage("BOOTSTRAPPING", "3/5 Aguardando SSH da GPU...")
+                for attempt in range(1, 25):
+                    if await self._probe_ssh_ready(ssh_host, ssh_port):
+                        break
+                    self._set_stage("BOOTSTRAPPING", f"3/5 Aguardando SSH da GPU ({attempt}/24)...")
+                    await asyncio.sleep(5)
+                else:
+                    raise RuntimeError("Timeout aguardando SSH da GPU")
+                await self._r2_download_best_effort(ssh_host, ssh_port)
+                self._set_stage("BOOTSTRAPPING", "3/5 Aguardando Selkies iniciar na GPU...")
                 for attempt in range(1, 25):
                     ok = await self._probe_remote_selkies(ssh_host, ssh_port)
                     if ok:
@@ -337,12 +354,71 @@ class SessionManager:
             logger.exception("Provision flow failed: %s", exc)
             self._set_stage("ERROR", f"Falha ao preparar GPU: {exc}", error=str(exc))
             if self.state.instance:
+                await self._r2_upload_best_effort_for_instance(
+                    "Falha na preparação — salvando saves antes de destruir"
+                )
                 try:
                     await self.provider.destroy_instance(self.state.instance.instance_id)
                 except Exception:
                     pass
                 self.state.instance = None
             self.state.started_at = None
+
+    # ------------------------------------------------------------------- R2 ---
+    @property
+    def _r2_eligible(self) -> bool:
+        return (
+            self.settings.runtime_mode.lower() != "vm"
+            and self.r2_sync.configured
+        )
+
+    async def _r2_install_best_effort(self, ssh_host: str, ssh_port: int) -> None:
+        if not self._r2_eligible:
+            return
+        try:
+            await self.r2_sync.install_credentials(ssh_host, ssh_port)
+        except Exception as exc:
+            logger.warning("R2: instalação de credenciais falhou (%s)", type(exc).__name__)
+
+    async def _r2_download_best_effort(self, ssh_host: str, ssh_port: int) -> None:
+        if not self._r2_eligible:
+            if self.settings.runtime_mode.lower() == "vm":
+                logger.info("R2: modo VM não usa sincronização de biblioteca")
+            return
+        self._set_stage(
+            "BOOTSTRAPPING",
+            "3/5 Baixando roms, firmware e saves do R2 (download paralelo)...",
+        )
+        try:
+            result = await self.r2_sync.download_library(ssh_host, ssh_port)
+        except Exception as exc:
+            logger.warning("R2: download falhou (%s) — sessão continua", type(exc).__name__)
+            return
+        if result.skipped:
+            logger.info("R2: download ignorado (bucket/credenciais ausentes)")
+        elif not result.ok:
+            logger.warning("R2: download incompleto (%s) — sessão continua", result.detail)
+
+    async def _r2_upload_best_effort(self, ssh_host: str, ssh_port: int, reason: str) -> None:
+        if not self._r2_eligible:
+            return
+        self._set_stage("STOPPING", reason)
+        try:
+            result = await self.r2_sync.upload_saves(ssh_host, ssh_port)
+            if result.skipped:
+                logger.info("R2: upload de saves ignorado (bucket/credenciais ausentes)")
+            elif not result.ok:
+                logger.warning("R2: upload de saves incompleto (%s)", result.detail)
+        except Exception as exc:
+            logger.warning("R2: upload de saves falhou (%s)", type(exc).__name__)
+        finally:
+            await self.r2_sync.cleanup(ssh_host, ssh_port)
+
+    async def _r2_upload_best_effort_for_instance(self, reason: str) -> None:
+        inst = self.state.instance
+        if inst is None or not inst.ssh_host or not inst.ssh_port:
+            return
+        await self._r2_upload_best_effort(inst.ssh_host, inst.ssh_port, reason)
 
     async def _probe_ssh_ready(self, ssh_host: str, ssh_port: int) -> bool:
         proc = await asyncio.create_subprocess_exec(
@@ -541,6 +617,9 @@ class SessionManager:
             self._set_stage("STOPPING", f"{reason} — destruindo GPU...")
             await self.input_bridge.close()
             await self._close_stream_tunnel()
+            await self._r2_upload_best_effort_for_instance(
+                f"{reason} — sincronizando saves com o R2"
+            )
 
             if self.state.instance:
                 try:

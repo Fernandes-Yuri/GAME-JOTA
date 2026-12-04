@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
@@ -44,6 +44,47 @@ class Settings:
             str(Path(__file__).resolve().parent.parent / "pwa-controller"),
         )
     )
+
+    # --- Cloudflare R2 (biblioteca + saves) ---------------------------------
+    # As chaves são carregadas de ~/.config/game-jota/env (chmod 600) e nunca
+    # aparecem no repr/logs (repr=False funciona como cinto de segurança).
+    r2_endpoint: str = field(
+        default_factory=lambda: os.getenv("R2_ENDPOINT", "").strip()
+    )
+    r2_access_key_id: str = field(
+        default_factory=lambda: os.getenv("R2_ACCESS_KEY_ID", "").strip(),
+        repr=False,
+    )
+    r2_secret_access_key: str = field(
+        default_factory=lambda: os.getenv("R2_SECRET_ACCESS_KEY", "").strip(),
+        repr=False,
+    )
+    r2_bucket: str = field(
+        default_factory=lambda: os.getenv("R2_BUCKET", "").strip()
+    )
+    r2_download_timeout_sec: int = field(
+        default_factory=lambda: int(
+            os.getenv("GAME_JOTA_R2_DOWNLOAD_TIMEOUT_SEC", "300")
+        )
+    )
+    r2_upload_timeout_sec: int = field(
+        default_factory=lambda: int(
+            os.getenv("GAME_JOTA_R2_UPLOAD_TIMEOUT_SEC", "180")
+        )
+    )
+    r2_max_parallel: int = field(
+        default_factory=lambda: int(os.getenv("GAME_JOTA_R2_MAX_PARALLEL", "4"))
+    )
+
+    @property
+    def r2_enabled(self) -> bool:
+        """True apenas quando todas as quatro variáveis R2 estão presentes."""
+        return bool(
+            self.r2_endpoint
+            and self.r2_access_key_id
+            and self.r2_secret_access_key
+            and self.r2_bucket
+        )
 
 
 def load_settings() -> Settings:

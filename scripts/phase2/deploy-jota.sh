@@ -75,6 +75,18 @@ systemctl --user enable --now game-jota-orchestrator.service
 systemctl --user restart game-jota-orchestrator.service
 sleep 4
 systemctl --user --no-pager status game-jota-orchestrator.service | head -n 12
+
+# Fase 2 — R2: credenciais vivem só no EnvironmentFile (chmod 600).
+# Nunca ecoar valores; apenas confirmar presença das quatro variáveis.
+chmod 600 ~/.config/game-jota/env 2>/dev/null || true
+if grep -q "^R2_ENDPOINT=" ~/.config/game-jota/env 2>/dev/null \
+   && grep -q "^R2_ACCESS_KEY_ID=" ~/.config/game-jota/env 2>/dev/null \
+   && grep -q "^R2_SECRET_ACCESS_KEY=" ~/.config/game-jota/env 2>/dev/null \
+   && grep -q "^R2_BUCKET=" ~/.config/game-jota/env 2>/dev/null; then
+  echo "R2: credenciais presentes (download/upload habilitados)"
+else
+  echo "AVISO: R2 incompleto — a sessão funcionará sem biblioteca/saves remotos."
+fi
 '
 
 echo "4/4 Validando HTTPS /health no homelab..."
