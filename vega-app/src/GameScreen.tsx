@@ -1,5 +1,6 @@
 import {WebView} from '@amazon-devices/webview';
 import type {
+  OnSslError,
   WebViewErrorEvent,
   WebViewHttpErrorEvent,
   WebViewNavigationEvent,
@@ -56,6 +57,16 @@ export const GameScreen = React.memo(
 
     React.useEffect(() => clearRetryTimer, [clearRetryTimer]);
 
+    // O player é servido pelo jota em HTTPS com certificado self-signed
+    // (necessário para o Secure Context do Selkies/WebCodecs). Aceitamos o
+    // certificado apenas para a tela de jogo; nenhum outro domínio é aberto.
+    const handleSslError = React.useCallback<OnSslError>((sslError, callback) => {
+      console.warn(
+        `[GAME-JOTA] SSL (${sslError.code}: ${sslError.url}) — aceitando certificado local do jota`,
+      );
+      callback.proceed();
+    }, []);
+
     const handleLoad = React.useCallback((_event: WebViewNavigationEvent) => {
       setReconnecting(false);
       console.info('[GAME-JOTA] player carregado');
@@ -106,6 +117,7 @@ export const GameScreen = React.memo(
           mediaPlaybackRequiresUserAction={false}
           mixedContentMode="compatibility"
           source={{uri: sourceUri}}
+          onSslError={handleSslError}
           onLoad={handleLoad}
           onError={handleError}
           onHttpError={handleHttpError}

@@ -55,7 +55,7 @@ jest.mock('../src/api', () => ({
 
 jest.mock('../src/config', () => ({
   ORCHESTRATOR_URL: 'http://jota.test:8088',
-  PLAYER_URL: 'http://jota.test:8088/',
+  PLAYER_URL: 'https://jota.test:8443/',
   QR_URL: 'http://jota.test:8088/api/qr.png',
   POLL_STANDBY_MS: 15,
   POLL_GAME_MS: 15,
@@ -146,7 +146,7 @@ describe('App', () => {
       }
     };
     walk(screen.toJSON());
-    expect(uri).toBe('http://jota.test:8088/');
+    expect(uri).toBe('https://jota.test:8443/');
   });
 
   it('em jogo a TV envia heartbeat para o watchdog não derrubar a sessão', async () => {
