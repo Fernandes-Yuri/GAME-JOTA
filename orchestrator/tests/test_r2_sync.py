@@ -100,7 +100,7 @@ def test_download_paralelo_baixa_roms_firmware_e_saves():
     for path in LIBRARY_PATHS:
         assert path in command
     # destino padronizado no bucket e origem na biblioteca local
-    assert f'r2:$BUCKET/$rel' in command
+    assert "r2:$BUCKET/$rel" in command
     assert "--transfers 4" in command
     assert "MAX=4" in command
     assert "rc=$?" in command

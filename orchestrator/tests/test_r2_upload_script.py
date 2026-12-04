@@ -4,8 +4,6 @@ import os
 import pathlib
 import subprocess
 
-import pytest
-
 SCRIPT = pathlib.Path(__file__).resolve().parents[2] / "scripts" / "r2" / "upload-library.sh"
 
 FAKE_ENV = """R2_ENDPOINT=https://abc123def456.r2.cloudflarestorage.com
