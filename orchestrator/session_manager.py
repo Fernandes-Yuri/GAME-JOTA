@@ -74,12 +74,27 @@ class SessionManager:
     def touch_activity(self) -> None:
         self.state.last_activity_at = time.time()
 
+    def _elapsed_seconds(self, now: float) -> int:
+        """Tempo de sessão cobrável: congela enquanto a GPU está PAUSED."""
+        if not self.state.started_at:
+            return 0
+        end_ref = now
+        if self.state.stage == "PAUSED" and self.state.paused_at:
+            end_ref = self.state.paused_at
+        return int(max(0.0, end_ref - self.state.started_at))
+
+    def _apply_paused_time_to_clock(self, now: float) -> None:
+        """Desconta o período pausado do relógio ao retomar a GPU."""
+        if self.state.paused_at and self.state.started_at:
+            self.state.started_at += now - self.state.paused_at
+        self.state.paused_at = None
+
     def validate_token(self, token: str) -> bool:
         return bool(token) and secrets.compare_digest(token, self.state.session_token)
 
     def snapshot(self, request_host: str = "") -> dict:
         now = time.time()
-        elapsed_s = int(now - self.state.started_at) if self.state.started_at else 0
+        elapsed_s = self._elapsed_seconds(now)
         dph = self.state.instance.dph if self.state.instance else (
             self.state.selected_offer.dph if self.state.selected_offer else 0.0
         )
@@ -284,7 +299,7 @@ class SessionManager:
 
     async def _resume_locked(self) -> dict:
         assert self.state.instance is not None
-        self.state.paused_at = None
+        self._apply_paused_time_to_clock(time.time())
         self.touch_activity()
         self._set_stage("PROVISIONING", f"Retomando GPU pausada ({self.state.instance.gpu_name})...")
         self._start_task = asyncio.create_task(self._resume_flow(self.state.instance))

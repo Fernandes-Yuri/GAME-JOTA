@@ -289,6 +289,25 @@ def test_snapshot_expoe_paused_sec_para_pwa_e_tv():
     assert mgr.snapshot()["paused_sec"] == 0
 
 
+def test_custo_congela_durante_pausa_e_nao_cobra_tempo_pausado():
+    app, _provider = _make_test_app()
+    mgr = app.state.manager
+    now = time.time()
+    # começou 100 s atrás; pausou 40 s atrás => 60 s cobráveis, 40 s pausados
+    mgr.state.started_at = now - 100
+    mgr.state.stage = "PAUSED"
+    mgr.state.paused_at = now - 40
+    paused = mgr.snapshot()
+    assert 58 <= paused["elapsed_sec"] <= 62
+    assert paused["paused_sec"] >= 39
+
+    # retoma: o relógio é deslocado e o tempo pausado não entra no custo
+    mgr._apply_paused_time_to_clock(now)
+    assert mgr.state.paused_at is None
+    mgr.state.stage = "READY"
+    assert 58 <= mgr._elapsed_seconds(now) <= 62
+
+
 def test_controller_inlines_apple_touch_icon_base64():
     app, _ = _make_test_app()
     with TestClient(app) as client:
