@@ -13,7 +13,7 @@ class Settings:
     tls_enabled: bool = os.getenv("GAME_JOTA_TLS", "false").lower() in ("1", "true", "yes")
     public_host: str = os.getenv("GAME_JOTA_PUBLIC_HOST", "")
     provider: str = os.getenv("GAME_JOTA_PROVIDER", "vastai")
-    runtime_mode: str = os.getenv("GAME_JOTA_RUNTIME_MODE", "vm")
+    runtime_mode: str = os.getenv("GAME_JOTA_RUNTIME_MODE", "docker")
     mock_mode: bool = os.getenv("GAME_JOTA_MOCK_MODE", "false").lower() in ("1", "true", "yes")
     max_dph: float = float(os.getenv("GAME_JOTA_MAX_DPH", "0.25"))
     min_reliability: float = float(os.getenv("GAME_JOTA_MIN_RELIABILITY", "0.95"))
@@ -29,6 +29,25 @@ class Settings:
         "GAME_JOTA_SELKIES_IMAGE",
         "ghcr.io/selkies-project/selkies/desktop:2.2.1-ubuntu26.04",
     )
+    # Imagem do mini console (PPSSPP/PCSX2/RPCS3 + Hub + Selkies) publicada
+    # pelo workflow "Build console image" no GHCR.
+    console_image: str = os.getenv(
+        "GAME_JOTA_CONSOLE_IMAGE",
+        "ghcr.io/fernandes-yuri/game-jota-console:latest",
+    )
+    # Túnel SSH sempre escuta em localhost; o proxy HTTP :8088 é o único
+    # ponto que fala com a TV/celular (e encaminha as APIs do orquestrador).
+    stream_tunnel_port: int = int(os.getenv("GAME_JOTA_STREAM_TUNNEL_PORT", "18080"))
+    stream_target_file: Path = Path(
+        os.getenv(
+            "GAME_JOTA_STREAM_TARGET_FILE",
+            str(Path.home() / ".cache" / "game-jota" / "stream-target.json"),
+        )
+    )
+    # Critérios "seguros" de oferta: hosts verificados pelo Vast.ai.
+    require_verified: bool = os.getenv(
+        "GAME_JOTA_REQUIRE_VERIFIED", "true"
+    ).lower() in ("1", "true", "yes")
     bootstrap_vm_script: Path = Path(
         os.getenv(
             "GAME_JOTA_BOOTSTRAP_VM_SCRIPT",

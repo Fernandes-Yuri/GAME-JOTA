@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import os
 import secrets
 import time
 from dataclasses import dataclass, field
@@ -82,8 +84,10 @@ class SessionManager:
         est_cost = round((elapsed_s / 3600.0) * dph, 4) if elapsed_s > 0 and dph > 0 else 0.0
         base_host = self.settings.public_host or request_host or "localhost"
         host_only = base_host.split(":")[0]
+        # A TV/celular falam SEMPRE com o proxy HTTP :8088 do homelab; ele
+        # encaminha HTTP/WS para o túnel SSH (localhost) do Selkies.
         stream_url = (
-            f"{self.state.stream_scheme}://{host_only}:{self.settings.stream_port}/"
+            f"http://{host_only}:{self.settings.stream_port}/"
             if self.state.stage == "READY"
             else None
         )
@@ -100,6 +104,7 @@ class SessionManager:
             "pair_url": pair_url,
             "stream_url": stream_url,
             "open_game_requested": self.state.open_game_requested,
+            "stream_upstream_scheme": self.state.stream_scheme,
             "elapsed_sec": elapsed_s,
             "estimated_cost_usd": est_cost,
             "controllers_connected": self.state.controllers_connected,
@@ -529,6 +534,8 @@ class SessionManager:
 
     async def _open_stream_tunnel(self, ssh_host: str, ssh_port: int) -> None:
         await self._close_stream_tunnel()
+        # Túnel escuta SÓ em localhost: o proxy HTTP :8088 é a única porta
+        # exposta na LAN (e sobrevive ao ciclo da sessão).
         self._tunnel_proc = await asyncio.create_subprocess_exec(
             "ssh",
             "-i",
@@ -545,13 +552,45 @@ class SessionManager:
             "ExitOnForwardFailure=yes",
             "-N",
             "-L",
-            f"0.0.0.0:{self.settings.stream_port}:127.0.0.1:8080",
+            f"127.0.0.1:{self.settings.stream_tunnel_port}:127.0.0.1:8080",
             "-p",
             str(ssh_port),
             f"root@{ssh_host}",
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.DEVNULL,
         )
+        self._write_stream_target()
+
+    # ------------------------------------------------------------------ proxy ---
+    def _stream_target_payload(self) -> dict:
+        scheme = self.state.stream_scheme
+        if scheme not in ("http", "https"):
+            scheme = "http"
+        return {
+            "scheme": scheme,
+            "host": "127.0.0.1",
+            "port": self.settings.stream_tunnel_port,
+        }
+
+    def _write_stream_target(self) -> None:
+        """Publica no filesystem local (sem segredos) o alvo do proxy :8088."""
+        path = self.settings.stream_target_file
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_text(json.dumps(self._stream_target_payload()), encoding="utf-8")
+            os.replace(tmp, path)
+            logger.info("Alvo do proxy gravado em %s", path)
+        except OSError as exc:
+            logger.warning("Falha ao gravar stream-target do proxy: %s", exc)
+
+    def _clear_stream_target(self) -> None:
+        try:
+            self.settings.stream_target_file.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            logger.warning("Falha ao remover stream-target: %s", exc)
 
     async def _bootstrap_sober_remote(self, ssh_host: str, ssh_port: int) -> None:
         """Install and launch Sober (Roblox) in fullscreen on DISPLAY=:20 (best-effort)."""
@@ -609,6 +648,7 @@ class SessionManager:
                     pass
             finally:
                 self._tunnel_proc = None
+        self._clear_stream_target()
 
     async def stop_session(self, reason: str = "Encerrado pelo usuário") -> dict:
         async with self._lock:
