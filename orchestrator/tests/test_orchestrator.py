@@ -211,6 +211,50 @@ def test_stream_target_do_proxy_e_stream_url_http_8088(tmp_path):
     assert not settings.stream_target_file.exists()
 
 
+def test_run_vastai_cancelado_mata_subprocesso():
+    from orchestrator.providers.vastai import VastAIProvider
+
+    provider = VastAIProvider(Settings(mock_mode=False, provider="vastai"))
+
+    class FakeProc:
+        def __init__(self) -> None:
+            self.returncode = None
+            self.killed = False
+
+        async def communicate(self, input=None):  # noqa: A002 - assinatura do asyncio
+            await asyncio.Event().wait()
+
+        def kill(self) -> None:
+            self.killed = True
+
+        async def wait(self) -> None:
+            self.returncode = -9
+
+    proc = FakeProc()
+
+    async def fake_exec(*_args, **_kwargs):
+        return proc
+
+    real_exec = asyncio.create_subprocess_exec
+    asyncio.create_subprocess_exec = fake_exec  # type: ignore[assignment]
+    try:
+
+        async def run() -> None:
+            task = asyncio.create_task(provider._run_vastai(["show", "user", "--raw"]))
+            await asyncio.sleep(0.05)
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+        asyncio.run(run())
+    finally:
+        asyncio.create_subprocess_exec = real_exec  # type: ignore[assignment]
+
+    assert proc.killed is True
+
+
 def test_controller_inlines_apple_touch_icon_base64():
     app, _ = _make_test_app()
     with TestClient(app) as client:
