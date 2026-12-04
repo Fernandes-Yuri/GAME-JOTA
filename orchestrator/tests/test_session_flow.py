@@ -82,8 +82,8 @@ class FakeProvider(CloudProvider):
         return AccountBalance(self.name, 5.5, 0)
 
 
-def make_manager(tmp_path) -> tuple[SessionManager, FakeProvider, list[str]]:
-    settings = Settings(
+def make_manager(tmp_path, **settings_overrides) -> tuple[SessionManager, FakeProvider, list[str]]:
+    base = dict(
         provider="vastai",
         runtime_mode="docker",
         mock_mode=False,
@@ -94,6 +94,8 @@ def make_manager(tmp_path) -> tuple[SessionManager, FakeProvider, list[str]]:
         r2_upload_timeout_sec=5,
         **R2,
     )
+    base.update(settings_overrides)
+    settings = Settings(**base)
     provider = FakeProvider()
     manager = SessionManager(settings, provider)
     calls: list[str] = []
@@ -193,6 +195,31 @@ def test_falha_no_selkies_ainda_salva_saves_e_destroi(tmp_path, monkeypatch):
     assert calls[-2:] == ["saves", "destroy"]
     assert provider.destroyed == ["42"]
     assert manager.state.instance is None
+
+
+def test_startup_sweep_destroi_orfas_do_projeto_e_preserva_outras_cargas(tmp_path):
+    manager, provider, _calls = make_manager(tmp_path)
+    provider.orphans = [
+        ActiveInstance("99", "vastai", "running", label="game-jota-console"),
+        ActiveInstance("100", "vastai", "running", label="outra-carga"),
+    ]
+
+    survivors = asyncio.run(manager.startup_sweep())
+
+    assert provider.destroyed == ["99"]
+    assert [inst.instance_id for inst in survivors] == ["100"]
+
+
+def test_startup_sweep_respeita_opt_out(tmp_path):
+    manager, provider, _calls = make_manager(tmp_path, destroy_orphans_on_start=False)
+    provider.orphans = [
+        ActiveInstance("99", "vastai", "running", label="game-jota-console"),
+    ]
+
+    survivors = asyncio.run(manager.startup_sweep())
+
+    assert provider.destroyed == []
+    assert [inst.instance_id for inst in survivors] == ["99"]
 
 
 def test_stop_destroi_orfaos_do_projeto_mas_nao_outras_cargas(tmp_path):
