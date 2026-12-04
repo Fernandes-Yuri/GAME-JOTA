@@ -62,7 +62,6 @@ jest.mock('../src/config', () => ({
   GAME_LOST_POLLS: 2,
 }));
 
-// eslint-disable-next-line import/first
 import {App} from '../src/App';
 
 function snapshot(stage: SessionStatus['stage'], extra: Partial<SessionStatus> = {}): SessionStatus {

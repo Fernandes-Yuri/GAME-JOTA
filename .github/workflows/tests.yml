@@ -47,3 +47,20 @@ jobs:
           set -euo pipefail
           find scripts docker console-hub -name '*.sh' -print0 \
             | xargs -0 -n1 bash -n
+
+  vega:
+    # Jest do app Vega OS (React Native for Vega). O .vpkg armv7 precisa do
+    # Vega SDK local (~6.9 GB, não redistribuível) e é gerado fora do CI;
+    # aqui validamos lógica/UX e o contrato do player.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: vega-app/package-lock.json
+      - name: npm ci (vega-app)
+        run: npm ci --prefix vega-app
+      - name: jest (vega-app)
+        run: npm test --prefix vega-app -- --ci
