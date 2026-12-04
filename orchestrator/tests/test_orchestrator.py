@@ -255,6 +255,40 @@ def test_run_vastai_cancelado_mata_subprocesso():
     assert proc.killed is True
 
 
+def test_vastai_parse_instance_inclui_label_para_sweep_de_orfaos():
+    from orchestrator.providers.vastai import VastAIProvider
+
+    provider = VastAIProvider(Settings(mock_mode=False, provider="vastai"))
+    inst = provider._parse_instance(
+        {
+            "id": 123,
+            "actual_status": "running",
+            "gpu_name": "RTX 4000 Ada",
+            "geolocation": "BR",
+            "dph_total": 0.22,
+            "label": "game-jota-console",
+            "ports": {},
+            "ssh_host": "host",
+            "ssh_port": 22,
+        }
+    )
+    assert inst.label == "game-jota-console"
+    # labels como lista também é aceito (normalizado para string)
+    inst2 = provider._parse_instance({"id": 124, "label": ["game-jota-console"]})
+    assert inst2.label == "game-jota-console"
+
+
+def test_snapshot_expoe_paused_sec_para_pwa_e_tv():
+    app, _provider = _make_test_app()
+    mgr = app.state.manager
+    mgr.state.stage = "PAUSED"
+    mgr.state.paused_at = time.time() - 42
+    snap = mgr.snapshot()
+    assert snap["paused_sec"] >= 42
+    mgr.state.paused_at = None
+    assert mgr.snapshot()["paused_sec"] == 0
+
+
 def test_controller_inlines_apple_touch_icon_base64():
     app, _ = _make_test_app()
     with TestClient(app) as client:
