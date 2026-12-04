@@ -210,6 +210,27 @@ def test_startup_sweep_destroi_orfas_do_projeto_e_preserva_outras_cargas(tmp_pat
     assert [inst.instance_id for inst in survivors] == ["100"]
 
 
+def test_startup_sweep_repete_listagem_quando_cli_falha(tmp_path):
+    manager, provider, _calls = make_manager(tmp_path)
+    provider.orphans = [
+        ActiveInstance("99", "vastai", "running", label="game-jota-console"),
+    ]
+    real_list_active = provider.list_active
+    attempts = {"n": 0}
+
+    async def flaky_list_active():
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise RuntimeError("CLI falhou (transitório)")
+        return await real_list_active()
+
+    provider.list_active = flaky_list_active  # type: ignore[method-assign]
+    asyncio.run(manager.startup_sweep())
+
+    assert attempts["n"] >= 2
+    assert provider.destroyed == ["99"]
+
+
 def test_startup_sweep_respeita_opt_out(tmp_path):
     manager, provider, _calls = make_manager(tmp_path, destroy_orphans_on_start=False)
     provider.orphans = [
