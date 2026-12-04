@@ -40,6 +40,15 @@ class Settings:
     # Túnel SSH sempre escuta em localhost; o proxy HTTP :8088 é o único
     # ponto que fala com a TV/celular (e encaminha as APIs do orquestrador).
     stream_tunnel_port: int = int(os.getenv("GAME_JOTA_STREAM_TUNNEL_PORT", "18080"))
+    # O Selkies/WebCodecs EXIGE Secure Context: além do proxy HTTP :8088
+    # (APIs + QR para a TV), o player é servido em HTTPS self-signed :8443.
+    stream_tls_port: int = int(os.getenv("GAME_JOTA_STREAM_TLS_PORT", "8443"))
+    tls_cert_file: str = os.getenv(
+        "GAME_JOTA_TLS_CERT", str(Path.home() / ".config/game-jota/cert.pem")
+    )
+    tls_key_file: str = os.getenv(
+        "GAME_JOTA_TLS_KEY", str(Path.home() / ".config/game-jota/key.pem")
+    )
     stream_target_file: Path = Path(
         os.getenv(
             "GAME_JOTA_STREAM_TARGET_FILE",

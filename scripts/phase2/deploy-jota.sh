@@ -70,12 +70,25 @@ set_env GAME_JOTA_PROVIDER vastai
 set_env GAME_JOTA_RUNTIME_MODE docker
 set_env GAME_JOTA_STREAM_PORT 8088
 set_env GAME_JOTA_STREAM_TUNNEL_PORT 18080
+set_env GAME_JOTA_STREAM_TLS_PORT 8443
 set_env GAME_JOTA_PUBLIC_HOST "$LAN_IP"
 set_env GAME_JOTA_CONSOLE_IMAGE ghcr.io/fernandes-yuri/game-jota-console:latest
 # Hub do console sobe pelo autostart da imagem; Sober fica opt-in.
 set_env GAME_JOTA_AUTO_LAUNCH none
 sed -i "/^GAME_JOTA_LOCAL_WATCHDOG=/d" "$ENV_FILE"
 chmod 600 "$ENV_FILE"
+
+# Certificado TLS confiável (Opção A do plano): se GAME_JOTA_TLS_CERT/KEY
+# apontarem para arquivos existentes, eles viram o cert usado pelos serviços.
+TRUSTED_CERT="$(grep -E "^GAME_JOTA_TLS_CERT=" "$ENV_FILE" | cut -d= -f2- || true)"
+TRUSTED_KEY="$(grep -E "^GAME_JOTA_TLS_KEY=" "$ENV_FILE" | cut -d= -f2- || true)"
+if [ -n "${TRUSTED_CERT:-}" ] && [ -n "${TRUSTED_KEY:-}" ] \
+   && [ -f "$TRUSTED_CERT" ] && [ -f "$TRUSTED_KEY" ] \
+   && [ "$TRUSTED_CERT" != "$HOME/.config/game-jota/cert.pem" ]; then
+  install -m 0644 "$TRUSTED_CERT" "$HOME/.config/game-jota/cert.pem"
+  install -m 0600 "$TRUSTED_KEY" "$HOME/.config/game-jota/key.pem"
+  echo "TLS: certificado confiável aplicado a partir de GAME_JOTA_TLS_CERT"
+fi
 
 # O runtime local antigo (kiosk + MJPEG) ocupava :8088; desativa no switch.
 systemctl --user disable --now game-jota-livestream.service >/dev/null 2>&1 || true
@@ -115,12 +128,31 @@ Nice=5
 WantedBy=default.target
 EOF
 
+cat > ~/.config/systemd/user/game-jota-stream-proxy-tls.service << "EOF"
+[Unit]
+Description=GAME-JOTA Stream Proxy TLS :8443 (Selkies Secure Context)
+After=network-online.target game-jota-orchestrator.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/game-jota
+EnvironmentFile=%h/.config/game-jota/env
+ExecStart=%h/game-jota/.venv/bin/uvicorn orchestrator.stream_proxy:app --host 0.0.0.0 --port 8443 --ssl-certfile %h/.config/game-jota/cert.pem --ssl-keyfile %h/.config/game-jota/key.pem
+Restart=always
+RestartSec=3
+Nice=5
+
+[Install]
+WantedBy=default.target
+EOF
+
 systemctl --user daemon-reload
-systemctl --user enable game-jota-orchestrator.service game-jota-stream-proxy.service
+systemctl --user enable game-jota-orchestrator.service game-jota-stream-proxy.service game-jota-stream-proxy-tls.service
 systemctl --user restart game-jota-orchestrator.service
 systemctl --user restart game-jota-stream-proxy.service
+systemctl --user restart game-jota-stream-proxy-tls.service
 sleep 4
-systemctl --user --no-pager status game-jota-orchestrator.service game-jota-stream-proxy.service | head -n 20
+systemctl --user --no-pager status game-jota-orchestrator.service game-jota-stream-proxy.service game-jota-stream-proxy-tls.service | head -n 24
 
 # Fase 2 — R2: credenciais vivem só no EnvironmentFile (chmod 600).
 if grep -q "^R2_ENDPOINT=" "$ENV_FILE" 2>/dev/null \
@@ -144,5 +176,7 @@ curl -fsS http://127.0.0.1:8088/api/status >/dev/null && echo "status OK"
 curl -fsS -o /tmp/gj-qr.png http://127.0.0.1:8088/api/qr.png
 file /tmp/gj-qr.png | head -n 1
 rm -f /tmp/gj-qr.png
+echo "=== TLS :8443 (player Selkies/Secure Context) ==="
+curl -fskS https://127.0.0.1:8443/health && echo
 echo "PROXY_READY"
 '

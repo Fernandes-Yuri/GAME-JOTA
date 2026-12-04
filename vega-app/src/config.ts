@@ -1,4 +1,4 @@
-import {BUILD_ORCHESTRATOR_URL} from './build-config';
+import {BUILD_ORCHESTRATOR_URL, BUILD_PLAYER_URL} from './build-config';
 
 /**
  * URL base do proxy HTTP/orquestrador na porta 8088 do homelab `jota`.
@@ -14,8 +14,12 @@ export const ORCHESTRATOR_URL: string = (
   BUILD_ORCHESTRATOR_URL || DEFAULT_ORCHESTRATOR_URL
 ).replace(/\/+$/, '');
 
-/** Selkies em tela cheia, encaminhado pelo túnel/proxy da sessão. */
-export const PLAYER_URL: string = `${ORCHESTRATOR_URL}/`;
+/**
+ * Selkies em tela cheia. O Selkies/WebCodecs exige Secure Context, então o
+ * player usa HTTPS (certificado local aceito pelo WebView) — as APIs seguem em
+ * HTTP :8088 para o fetch da TV funcionar sem TLS.
+ */
+export const PLAYER_URL: string = `${(BUILD_PLAYER_URL || `${ORCHESTRATOR_URL}/`).replace(/\/+$/, '')}/`;
 
 /** PNG do QR de pareamento do PWA (gerado pelo jota — nenhuma lib de QR na TV). */
 export const QR_URL: string = `${ORCHESTRATOR_URL}/api/qr.png`;
