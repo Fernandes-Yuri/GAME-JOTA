@@ -12,7 +12,7 @@ jest.mock('@amazon-devices/react-native-kepler', () => ({
 
 jest.mock('@amazon-devices/webview', () => ({WebView: 'WebView'}));
 
-import {GAME_RETRY_MS, GameScreen} from '../src/GameScreen';
+import {GAME_MAX_RETRIES, GAME_RETRY_MS, GameScreen} from '../src/GameScreen';
 
 function findWebView(tree: unknown): any {
   let found: any = null;
@@ -34,7 +34,7 @@ function findWebView(tree: unknown): any {
 
 function fireError(node: any): void {
   node.props.onError({
-    nativeEvent: {code: 1, url: 'http://jota.test:8088/', description: 'falhou'},
+    nativeEvent: {code: 1, url: 'https://jota.test:8443/', description: 'falhou'},
   });
 }
 
@@ -104,6 +104,41 @@ describe('GameScreen', () => {
     expect(calls.proceed).toBe(1);
     expect(calls.cancel).toBe(0);
     expect(webview.props.source.uri).toBe('https://jota.test:8443/');
+    screen.unmount();
+  });
+
+  it('após o limite de recargas avisa o App para voltar ao standby/destruir', () => {
+    const onFatalError = jest.fn();
+    const screen = render(
+      <GameScreen url="https://jota.test:8443/" onFatalError={onFatalError} />,
+    );
+    for (let i = 0; i <= GAME_MAX_RETRIES; i++) {
+      act(() => {
+        fireError(findWebView(screen.toJSON()));
+      });
+      act(() => {
+        jest.advanceTimersByTime(GAME_RETRY_MS);
+      });
+    }
+    expect(onFatalError).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/Reconectando ao jota/)).toBeNull();
+    screen.unmount();
+  });
+
+  it('recusa SSL de origem diferente da do player', () => {
+    const screen = render(<GameScreen url="https://jota.test:8443/" />);
+    const calls = {proceed: 0, cancel: 0};
+    act(() => {
+      findWebView(screen.toJSON()).props.onSslError(
+        {url: 'https://evil.test/', code: -200, description: 'self-signed'},
+        {
+          proceed: () => (calls.proceed += 1),
+          cancel: () => (calls.cancel += 1),
+        },
+      );
+    });
+    expect(calls.cancel).toBe(1);
+    expect(calls.proceed).toBe(0);
     screen.unmount();
   });
 

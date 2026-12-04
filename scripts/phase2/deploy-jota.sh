@@ -78,6 +78,18 @@ set_env GAME_JOTA_AUTO_LAUNCH none
 sed -i "/^GAME_JOTA_LOCAL_WATCHDOG=/d" "$ENV_FILE"
 chmod 600 "$ENV_FILE"
 
+# Certificado TLS confiável (Opção A do plano): se GAME_JOTA_TLS_CERT/KEY
+# apontarem para arquivos existentes, eles viram o cert usado pelos serviços.
+TRUSTED_CERT="$(grep -E "^GAME_JOTA_TLS_CERT=" "$ENV_FILE" | cut -d= -f2- || true)"
+TRUSTED_KEY="$(grep -E "^GAME_JOTA_TLS_KEY=" "$ENV_FILE" | cut -d= -f2- || true)"
+if [ -n "${TRUSTED_CERT:-}" ] && [ -n "${TRUSTED_KEY:-}" ] \
+   && [ -f "$TRUSTED_CERT" ] && [ -f "$TRUSTED_KEY" ] \
+   && [ "$TRUSTED_CERT" != "$HOME/.config/game-jota/cert.pem" ]; then
+  install -m 0644 "$TRUSTED_CERT" "$HOME/.config/game-jota/cert.pem"
+  install -m 0600 "$TRUSTED_KEY" "$HOME/.config/game-jota/key.pem"
+  echo "TLS: certificado confiável aplicado a partir de GAME_JOTA_TLS_CERT"
+fi
+
 # O runtime local antigo (kiosk + MJPEG) ocupava :8088; desativa no switch.
 systemctl --user disable --now game-jota-livestream.service >/dev/null 2>&1 || true
 

@@ -214,6 +214,16 @@ export const App = (): React.ReactElement => {
   const handleBackRef = useRef(handleBack);
   handleBackRef.current = handleBack;
 
+  // Player irrecuperável (WebView falhou N vezes): volta ao standby e
+  // encerra/destrói a GPU para nunca ficar em tela preta pagando sessão.
+  const handleGameFatal = useCallback(() => {
+    console.error('[GAME-JOTA] player irrecuperável — voltando ao standby e encerrando sessão');
+    setScreen('standby');
+    suppressAutoGameRef.current = true;
+    missRef.current = 0;
+    void handleStop();
+  }, [handleStop]);
+
   useEffect(() => {
     const subscription = keplerBackHandler.addEventListener('backPress', () => {
       handleBackRef.current();
@@ -247,7 +257,7 @@ export const App = (): React.ReactElement => {
 
   // ------------------------------------------------------------------ render --
   if (screen === 'game') {
-    return <GameScreen url={PLAYER_URL} />;
+    return <GameScreen url={PLAYER_URL} onFatalError={handleGameFatal} />;
   }
   return (
     <StandbyScreen

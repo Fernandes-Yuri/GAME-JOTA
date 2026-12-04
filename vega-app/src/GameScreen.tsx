@@ -9,8 +9,10 @@ import * as React from 'react';
 import {StyleSheet, Text, View} from 'react-native';
 
 interface GameScreenProps {
-  /** URL HTTP do proxy local que encaminha o Selkies da GPU. */
+  /** URL HTTPS do proxy local que encaminha o Selkies da GPU. */
   url: string;
+  /** Chamado quando o player não recupera após o limite de recargas. */
+  onFatalError?: () => void;
 }
 
 /** Recarga o WebView depois de 3s (túnel/Selkies ainda subindo). */
@@ -30,10 +32,11 @@ export const GAME_MAX_RETRIES = 5;
  * enquanto a recarga está em andamento.
  */
 export const GameScreen = React.memo(
-  ({url}: GameScreenProps): React.ReactElement => {
+  ({url, onFatalError}: GameScreenProps): React.ReactElement => {
     const [attempt, setAttempt] = React.useState(0);
     const [reconnecting, setReconnecting] = React.useState(false);
     const retryTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+    const fatalNotified = React.useRef(false);
 
     const clearRetryTimer = React.useCallback(() => {
       if (retryTimer.current) {
@@ -45,7 +48,14 @@ export const GameScreen = React.memo(
     const scheduleRetry = React.useCallback(() => {
       setReconnecting(true);
       if (attempt >= GAME_MAX_RETRIES) {
-        console.warn('[GAME-JOTA] webview: limite de recargas atingido');
+        // Nunca deixar a TV numa tela preta pagando GPU: avisa o App para
+        // voltar ao standby e encerrar/destruir a sessão.
+        console.error('[GAME-JOTA] webview: limite de recargas atingido — encerrando sessão');
+        setReconnecting(false);
+        if (!fatalNotified.current) {
+          fatalNotified.current = true;
+          onFatalError?.();
+        }
         return;
       }
       clearRetryTimer();
@@ -53,7 +63,7 @@ export const GameScreen = React.memo(
         retryTimer.current = null;
         setAttempt(value => value + 1);
       }, GAME_RETRY_MS);
-    }, [attempt, clearRetryTimer]);
+    }, [attempt, clearRetryTimer, onFatalError]);
 
     React.useEffect(() => clearRetryTimer, [clearRetryTimer]);
 
@@ -61,11 +71,18 @@ export const GameScreen = React.memo(
     // (necessário para o Secure Context do Selkies/WebCodecs). Aceitamos o
     // certificado apenas para a tela de jogo; nenhum outro domínio é aberto.
     const handleSslError = React.useCallback<OnSslError>((sslError, callback) => {
-      console.warn(
-        `[GAME-JOTA] SSL (${sslError.code}: ${sslError.url}) — aceitando certificado local do jota`,
-      );
-      callback.proceed();
-    }, []);
+      // Aceita o certificado local do jota APENAS para a origem do player.
+      const origin = url.replace(/^(https?:\/\/[^/]+).*$/, '$1');
+      if (origin && sslError.url.startsWith(origin)) {
+        console.warn(
+          `[GAME-JOTA] SSL (${sslError.code}: ${sslError.url}) — aceitando certificado local do jota`,
+        );
+        callback.proceed();
+        return;
+      }
+      console.error(`[GAME-JOTA] SSL de origem inesperada recusado: ${sslError.url}`);
+      callback.cancel();
+    }, [url]);
 
     const handleLoad = React.useCallback((_event: WebViewNavigationEvent) => {
       setReconnecting(false);
