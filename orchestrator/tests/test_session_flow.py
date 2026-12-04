@@ -1,0 +1,208 @@
+from __future__ import annotations
+
+import asyncio
+import json
+
+import pytest
+
+from orchestrator.config import Settings
+from orchestrator.providers.base import (
+    AccountBalance,
+    ActiveInstance,
+    CloudProvider,
+    GpuOffer,
+)
+from orchestrator.r2_sync import SyncResult
+from orchestrator.session_manager import SessionManager
+
+SSH_KEY = "/tmp/fake-ssh-key"
+R2 = {
+    "r2_endpoint": "https://abc123def456.r2.cloudflarestorage.com",
+    "r2_access_key_id": "A" * 32,
+    "r2_secret_access_key": "S" * 64,
+    "r2_bucket": "game-jota",
+}
+
+
+class FakeProvider(CloudProvider):
+    name = "vastai"
+
+    def __init__(self) -> None:
+        self.created = 0
+        self.destroyed: list[str] = []
+        self.paused: list[str] = []
+
+    async def search_offers(self, region: str, max_dph: float) -> list[GpuOffer]:
+        return [
+            GpuOffer(
+                "1",
+                "vastai",
+                "Tesla P40",
+                "Brazil, BR",
+                0.12,
+                0.99,
+                400,
+                800,
+                ping_ms=20.0,
+            )
+        ]
+
+    async def create_instance(self, offer: GpuOffer) -> ActiveInstance:
+        self.created += 1
+        return ActiveInstance(
+            "42", "vastai", "created", gpu_name=offer.gpu_name, region=offer.region, dph=offer.dph
+        )
+
+    async def get_instance(self, instance_id: str) -> ActiveInstance:
+        return ActiveInstance(
+            instance_id,
+            "vastai",
+            "running",
+            gpu_name="Tesla P40",
+            region="Brazil, BR",
+            dph=0.12,
+            ssh_host="10.0.0.2",
+            ssh_port=2222,
+        )
+
+    async def destroy_instance(self, instance_id: str) -> bool:
+        self.destroyed.append(instance_id)
+        return True
+
+    async def pause_instance(self, instance_id: str) -> bool:
+        self.paused.append(instance_id)
+        return True
+
+    async def resume_instance(self, instance_id: str) -> bool:
+        return True
+
+    async def list_active(self) -> list[ActiveInstance]:
+        return []
+
+    async def get_balance(self) -> AccountBalance:
+        return AccountBalance(self.name, 5.5, 0)
+
+
+def make_manager(tmp_path) -> tuple[SessionManager, FakeProvider, list[str]]:
+    settings = Settings(
+        provider="vastai",
+        runtime_mode="docker",
+        mock_mode=False,
+        auto_launch_app="none",
+        ssh_key=SSH_KEY,
+        stream_target_file=tmp_path / "stream-target.json",
+        r2_download_timeout_sec=5,
+        r2_upload_timeout_sec=5,
+        **R2,
+    )
+    provider = FakeProvider()
+    manager = SessionManager(settings, provider)
+    calls: list[str] = []
+
+    async def fake_probe_ssh(_host, _port):
+        calls.append("ssh")
+        return True
+
+    async def fake_r2_download(_host, _port):
+        calls.append("r2")
+        return SyncResult(attempted=True, ok=True)
+
+    async def fake_probe_selkies(_host, _port):
+        calls.append("selkies")
+        return True
+
+    async def fake_open_tunnel(_host, _port):
+        calls.append("tunnel")
+        manager.state.stream_scheme = "https"
+        manager._write_stream_target()
+
+    async def fake_input_connect(_host, _port):
+        calls.append("input")
+
+    async def fake_saves(_reason):
+        if manager.state.instance is not None:
+            calls.append("saves")
+
+    async def fake_destroy(instance_id):
+        calls.append("destroy")
+        return await FakeProvider.destroy_instance(provider, instance_id)
+
+    manager._probe_ssh_ready = fake_probe_ssh  # type: ignore[method-assign]
+    manager._r2_download_best_effort = fake_r2_download  # type: ignore[method-assign]
+    manager._probe_remote_selkies = fake_probe_selkies  # type: ignore[method-assign]
+    manager._open_stream_tunnel = fake_open_tunnel  # type: ignore[method-assign]
+    manager.input_bridge.connect = fake_input_connect  # type: ignore[method-assign]
+    manager._r2_upload_best_effort_for_instance = fake_saves  # type: ignore[method-assign]
+    provider.destroy_instance = fake_destroy  # type: ignore[method-assign]
+    return manager, provider, calls
+
+
+def test_fluxo_docker_ordem_ssh_r2_selkies_tunel_input_e_ready(tmp_path):
+    manager, provider, calls = make_manager(tmp_path)
+
+    async def run() -> None:
+        await manager.start_session()
+        assert manager._start_task is not None
+        await manager._start_task
+
+    asyncio.run(run())
+
+    assert manager.state.stage == "READY"
+    assert provider.created == 1
+    assert calls[:5] == ["ssh", "r2", "selkies", "tunnel", "input"]
+    # Alvo do proxy publicado com o esquema descoberto do Selkies
+    payload = json.loads(manager.settings.stream_target_file.read_text())
+    assert payload["scheme"] == "https"
+    assert payload["port"] == manager.settings.stream_tunnel_port
+    # snapshot expõe stream_url HTTP :8088 e dph da oferta
+    snap = manager.snapshot()
+    assert snap["stream_url"] is not None and snap["stream_url"].endswith(":8088/")
+    assert snap["instance"]["id"] == "42"
+
+    # STOP: saves ANTES do destroy
+    asyncio.run(manager.stop_session())
+    assert calls[-2:] == ["saves", "destroy"]
+    assert provider.destroyed == ["42"]
+    assert manager.state.stage == "IDLE"
+    assert not manager.settings.stream_target_file.exists()
+
+
+def test_falha_no_selkies_ainda_salva_saves_e_destroi(tmp_path, monkeypatch):
+    manager, provider, calls = make_manager(tmp_path)
+
+    async def probe_selkies_fail(_host, _port):
+        calls.append("selkies")
+        return False
+
+    manager._probe_remote_selkies = probe_selkies_fail  # type: ignore[method-assign]
+
+    async def fast_sleep(_seconds):
+        return None
+
+    monkeypatch.setattr("orchestrator.session_manager.asyncio.sleep", fast_sleep)
+
+    async def run() -> None:
+        await manager.start_session()
+        assert manager._start_task is not None
+        await manager._start_task
+
+    asyncio.run(run())
+
+    assert manager.state.stage == "ERROR"
+    # tentou Selkies até o timeout e, antes de destruir, salvou os saves
+    assert calls.count("selkies") >= 2
+    assert calls[-2:] == ["saves", "destroy"]
+    assert provider.destroyed == ["42"]
+    assert manager.state.instance is None
+
+
+def test_stop_encerra_tunel_e_nao_chama_destroy_sem_instancia(tmp_path):
+    manager, provider, calls = make_manager(tmp_path)
+
+    async def run() -> None:
+        await manager.stop_session()
+
+    asyncio.run(run())
+    assert manager.state.stage == "IDLE"
+    assert provider.destroyed == []
+    assert calls == []
