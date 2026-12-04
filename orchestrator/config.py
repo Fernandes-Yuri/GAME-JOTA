@@ -24,6 +24,9 @@ class Settings:
     # pedido explicitamente (VM/fallback Roblox).
     auto_launch_app: str = os.getenv("GAME_JOTA_AUTO_LAUNCH", "none")
     idle_timeout_sec: int = int(os.getenv("GAME_JOTA_IDLE_TIMEOUT_MIN", "10")) * 60
+    # Instância apenas "pausada" (stop) continua cobrando disco no Vast.ai.
+    # Depois deste tempo o watchdog destrói a instância automaticamente.
+    paused_timeout_sec: int = int(os.getenv("GAME_JOTA_PAUSED_TIMEOUT_MIN", "30")) * 60
     max_session_sec: int = int(os.getenv("GAME_JOTA_MAX_SESSION_MIN", "150")) * 60
     disk_gb: int = int(os.getenv("GAME_JOTA_DISK_GB", "40"))
     vm_image: str = os.getenv("GAME_JOTA_VM_IMAGE", "docker.io/vastai/kvm:ubuntu_terminal")

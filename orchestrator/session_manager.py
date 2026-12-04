@@ -39,6 +39,7 @@ class SessionState:
     instance: Optional[ActiveInstance] = None
     selected_offer: Optional[GpuOffer] = None
     started_at: Optional[float] = None
+    paused_at: Optional[float] = None
     last_activity_at: float = field(default_factory=time.time)
     controllers_connected: int = 0
     stream_scheme: str = "https"
@@ -107,6 +108,11 @@ class SessionManager:
             "open_game_requested": self.state.open_game_requested,
             "stream_upstream_scheme": self.state.stream_scheme,
             "elapsed_sec": elapsed_s,
+            "paused_sec": (
+                int(now - self.state.paused_at)
+                if self.state.stage == "PAUSED" and self.state.paused_at
+                else 0
+            ),
             "estimated_cost_usd": est_cost,
             "controllers_connected": self.state.controllers_connected,
             "input_events": self.input_bridge.events_processed,
@@ -154,9 +160,22 @@ class SessionManager:
             await self.check_watchdog_once()
 
     async def check_watchdog_once(self) -> bool:
-        if self.state.stage != "READY" or not self.state.instance:
+        if not self.state.instance:
             return False
         now = time.time()
+        if self.state.stage == "PAUSED":
+            paused_s = now - (self.state.paused_at or now)
+            if paused_s >= self.settings.paused_timeout_sec:
+                logger.warning(
+                    "Watchdog: GPU pausada há %ds (limite %ds). Destruindo instância.",
+                    int(paused_s),
+                    self.settings.paused_timeout_sec,
+                )
+                await self.stop_session(reason="Auto-destroy: GPU pausada por tempo demais")
+                return True
+            return False
+        if self.state.stage != "READY":
+            return False
         idle_s = now - self.state.last_activity_at
         elapsed_s = (now - self.state.started_at) if self.state.started_at else 0
         if self.state.controllers_connected == 0 and idle_s >= self.settings.idle_timeout_sec:
@@ -199,6 +218,7 @@ class SessionManager:
             await self.provider.pause_instance(self.state.instance.instance_id)
             self.state.instance.status = "exited"
             self.state.open_game_requested = False
+            self.state.paused_at = time.time()
             self._set_stage("PAUSED", f"GPU pausada ({self.state.instance.gpu_name}). Cobrança de GPU zerada!")
             return self.snapshot()
 
@@ -210,6 +230,7 @@ class SessionManager:
 
     async def _resume_locked(self) -> dict:
         assert self.state.instance is not None
+        self.state.paused_at = None
         self.touch_activity()
         self._set_stage("PROVISIONING", f"Retomando GPU pausada ({self.state.instance.gpu_name})...")
         self._start_task = asyncio.create_task(self._resume_flow(self.state.instance))
@@ -683,6 +704,7 @@ class SessionManager:
 
             self.state.selected_offer = None
             self.state.started_at = None
+            self.state.paused_at = None
             self.state.open_game_requested = False
             self.state.session_token = secrets.token_urlsafe(16)
             self._set_stage("IDLE", "GPU destruída. Pronto para nova sessão.")
