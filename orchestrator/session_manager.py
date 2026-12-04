@@ -345,7 +345,7 @@ class SessionManager:
             await self._open_stream_tunnel(ssh_host, ssh_port)
             await self.input_bridge.connect(ssh_host, ssh_port)
 
-            if self.settings.runtime_mode.lower() != "vm" and self.settings.auto_launch_app.lower() == "sober":
+            if self._should_launch_sober():
                 self._set_stage("TUNNELING", "4/5 Instalando e abrindo Sober (Roblox) em tela cheia...")
                 await self._bootstrap_sober_remote(ssh_host, ssh_port)
 
@@ -368,6 +368,13 @@ class SessionManager:
                     pass
                 self.state.instance = None
             self.state.started_at = None
+
+    def _should_launch_sober(self) -> bool:
+        """Sober só no modo container/VM quando pedido explicitamente."""
+        return (
+            self.settings.runtime_mode.lower() != "vm"
+            and self.settings.auto_launch_app.strip().lower() == "sober"
+        )
 
     # ------------------------------------------------------------------- R2 ---
     @property

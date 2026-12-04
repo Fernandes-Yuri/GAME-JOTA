@@ -169,6 +169,21 @@ def test_search_offers_prioriza_br_e_exige_host_verificado():
     assert "dph<=0.25" in query
 
 
+def test_sober_so_quando_explicitamente_pedido_no_modo_container():
+    settings = Settings(mock_mode=True, provider="mock", runtime_mode="docker", auto_launch_app="none")
+    manager = create_app(settings=settings, provider=MockProvider()).state.manager
+    assert manager._should_launch_sober() is False
+
+    settings = Settings(mock_mode=True, provider="mock", runtime_mode="docker", auto_launch_app="sober")
+    manager = create_app(settings=settings, provider=MockProvider()).state.manager
+    assert manager._should_launch_sober() is True
+
+    # VM real continua usando o bootstrap-vm.sh (que lê GAME_JOTA_AUTO_LAUNCH)
+    settings = Settings(mock_mode=True, provider="mock", runtime_mode="vm", auto_launch_app="sober")
+    manager = create_app(settings=settings, provider=MockProvider()).state.manager
+    assert manager._should_launch_sober() is False
+
+
 def test_stream_target_do_proxy_e_stream_url_http_8088(tmp_path):
     settings = Settings(
         mock_mode=True,

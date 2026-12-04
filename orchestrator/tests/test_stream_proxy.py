@@ -111,6 +111,30 @@ def test_forward_selkies_http_para_tunel(tmp_path):
     assert seen[0].headers.get("x-game-jota") == "1"
 
 
+def test_api_do_selkies_vai_para_o_tunel_e_do_jota_para_o_orquestrador(tmp_path):
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, content=b"ok")
+
+    write_target(tmp_path, 19090)
+    settings = make_settings(tmp_path)
+    app = create_proxy(settings=settings, client=make_client(handler))
+
+    with TestClient(app) as client:
+        assert client.get("/api/apps?x=1").status_code == 200
+        assert client.post("/api/session/heartbeat").status_code == 200
+        assert client.get("/api/session/status").status_code == 200
+
+    urls = [str(r.url) for r in seen]
+    # Selkies: apps/clipboard/uploads -> túnel loopback
+    assert urls[0] == "http://127.0.0.1:19090/api/apps?x=1"
+    # Orquestrador: sessão/heartbeat/status
+    assert urls[1] == "http://127.0.0.1:8787/api/session/heartbeat"
+    assert urls[2] == "http://127.0.0.1:8787/api/session/status"
+
+
 def test_target_nao_loopback_e_ignorado(tmp_path):
     seen: list[httpx.Request] = []
 

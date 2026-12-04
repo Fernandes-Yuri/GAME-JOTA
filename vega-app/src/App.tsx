@@ -12,6 +12,7 @@ import {GameScreen} from './GameScreen';
 import {StandbyScreen} from './StandbyScreen';
 import {
   fetchStatus,
+  sendHeartbeat,
   startSession,
   stopSession,
   type SessionStatus,
@@ -87,6 +88,10 @@ export const App = (): React.ReactElement => {
         }
         setStatus(snapshot);
         setOnline(true);
+        // A TV na tela de jogo é um cliente ativo: renova o watchdog.
+        if (screenRef.current === 'game' && snapshot.stage === 'READY') {
+          void sendHeartbeat().catch(() => {});
+        }
         if (snapshot.stage !== 'IDLE' && snapshot.stage !== 'ERROR') {
           setStartError(null);
         }
