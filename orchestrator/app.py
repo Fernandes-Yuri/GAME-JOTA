@@ -209,6 +209,9 @@ def create_app(
                 elif ev_type == "stop_session":
                     await manager.stop_session(reason="Encerrado pelo controle PWA")
                     await ws.send_json({"type": "status", "status": manager.snapshot()})
+                elif ev_type == "hub":
+                    sent = await manager.input_bridge.send_event({"type": "hub"})
+                    await ws.send_json({"type": "hub_ack", "ok": sent})
                 else:
                     await manager.input_bridge.send_event(data)
         except WebSocketDisconnect:

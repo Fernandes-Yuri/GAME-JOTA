@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=GAME-JOTA Console Hub
+Exec=/opt/game-jota/bin/start-console-hub.sh
+Terminal=false
+X-GNOME-Autostart-enabled=true

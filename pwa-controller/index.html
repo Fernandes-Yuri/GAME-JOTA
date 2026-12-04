@@ -10,28 +10,42 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png?v=3" />
   <link rel="icon" type="image/png" href="/static/icon-192.png?v=3" />
   <title>GAME-JOTA Controle</title>
-  <link rel="stylesheet" href="/static/style.css?v=3" />
+  <link rel="stylesheet" href="/static/style.css?v=4" />
 </head>
 <body>
-<div id="appRoot" class="app-root">
+<div id="appRoot" class="app-root" data-profile="poki">
   <!-- HUD COMPACTA DE JOGO -->
   <header class="hud">
-    <div class="hud-group">
-      <span id="connDot" class="dot offline"></span>
-      <span id="connText" class="hud-status">Offline</span>
-      <span id="rttText" class="pill">-- ms</span>
+    <!-- Linha 1: conexão + perfil ativo + modo + sessão -->
+    <div class="hud-row hud-main">
+      <div class="hud-group">
+        <span id="connDot" class="dot offline"></span>
+        <span id="connText" class="hud-status">Offline</span>
+      </div>
+
+      <div class="hud-group">
+        <button id="profileCycleBtn" class="hud-btn profile-cycle" type="button">🕹️ Poki ⇄</button>
+        <button id="modeToggle" class="hud-btn active" type="button">🎮 Gamepad</button>
+        <button id="hubBtn" class="hud-btn hub" type="button">🏠 Hub</button>
+        <button id="openGameBtn" class="hud-btn success hidden" type="button">▶ Jogo</button>
+        <button id="stopBtn" class="hud-btn danger" type="button">Encerrar</button>
+      </div>
     </div>
 
-    <div class="hud-group">
-      <button id="openQrBtn" class="hud-btn" type="button">📷 QR</button>
-      <button id="rotateBtn" class="hud-btn" type="button">↻ Girar</button>
-      <button id="modeToggle" class="hud-btn active" type="button">🎮 Gamepad</button>
-      <span id="sessionInfo" class="pill">00:00 · $0.00</span>
-    </div>
+    <!-- Linha 2: seletor de perfil (1 toque) + telemetria -->
+    <div class="hud-row hud-sub">
+      <div id="profileSelector" class="profile-selector">
+        <button class="profile-pill active" data-profile-id="poki" type="button">🕹️ Poki</button>
+        <button class="profile-pill" data-profile-id="wasd" type="button">🎮 3D</button>
+        <button class="profile-pill" data-profile-id="console" type="button">🎮 Console</button>
+      </div>
 
-    <div class="hud-group">
-      <button id="openGameBtn" class="hud-btn success hidden" type="button">▶ Jogo</button>
-      <button id="stopBtn" class="hud-btn danger" type="button">Encerrar</button>
+      <div class="hud-group">
+        <span id="rttText" class="pill">-- ms</span>
+        <span id="sessionInfo" class="pill">00:00 · $0.00</span>
+        <button id="openQrBtn" class="hud-btn" type="button">📷 QR</button>
+        <button id="rotateBtn" class="hud-btn" type="button">↻ Girar</button>
+      </div>
     </div>
   </header>
 
@@ -82,46 +96,54 @@
     </div>
   </div>
 
-  <!-- MODO GAMEPAD (ESTILO CONSOLE / ROBLOX) -->
+  <!-- MODO GAMEPAD (POKI / 3D / RETRÔ) -->
   <main id="gamepadView" class="pad-grid">
     <section class="zone-left">
       <div id="stickBase" class="stick-base">
         <div class="stick-ring"></div>
         <div id="stickKnob" class="stick-knob"></div>
       </div>
-      <div class="zone-hint">MOVER</div>
+      <div id="stickHint" class="zone-hint">MOVER · ▲▼◀▶</div>
     </section>
 
     <section class="zone-right">
       <div id="cameraPad" class="camera-pad">
-        <span class="zone-hint">ARRASTE PARA GIRAR CÂMERA</span>
+        <span id="cameraHint" class="zone-hint">ARRASTE · MOVER CURSOR (toque = clique)</span>
       </div>
 
-      <div class="diamond-cluster">
-        <button class="act-btn act-menu pos-top" data-key="Escape" type="button">
-          <span class="btn-lbl">MENU</span>
-          <span class="btn-sub">ESC</span>
-        </button>
-        <button class="act-btn act-shift pos-left" data-key="Shift_L" type="button">
-          <span class="btn-lbl">CORRER</span>
-          <span class="btn-sub">SHIFT</span>
-        </button>
-        <button class="act-btn act-e pos-right" data-key="e" type="button">
-          <span class="btn-lbl">AÇÃO</span>
-          <span class="btn-sub">E</span>
-        </button>
-        <button class="act-btn act-jump pos-bottom" data-key="space" type="button">
-          <span class="btn-lbl">PULAR</span>
-          <span class="btn-sub">ESPAÇO</span>
-        </button>
+      <!-- Cluster em diamante (Poki / 3D) -->
+      <div id="diamondCluster" class="diamond-cluster">
+        <button id="actTop" class="act-btn act-menu pos-top" data-key="Escape" type="button"></button>
+        <button id="actLeft" class="act-btn act-poki-a pos-left" data-key="z" type="button"></button>
+        <button id="actRight" class="act-btn act-poki-b pos-right" data-key="x" type="button"></button>
+        <button id="actBottom" class="act-btn act-jump pos-bottom" data-key="space" type="button"></button>
+        <button id="actCenter" class="act-btn act-center" data-key="Return" type="button"></button>
+      </div>
+
+      <!-- Console completo: PlayStation + ombros + Start/Select -->
+      <div id="consoleCluster" class="console-cluster hidden">
+        <div class="console-shoulders">
+          <button id="consoleL1" class="console-shoulder" data-key="q" type="button"></button>
+          <button id="consoleR1" class="console-shoulder" data-key="e" type="button"></button>
+        </div>
+        <div class="console-faces">
+          <button id="consoleTriangle" class="act-btn console-triangle pos-top" data-key="s" type="button"></button>
+          <button id="consoleSquare" class="act-btn console-square pos-left" data-key="a" type="button"></button>
+          <button id="consoleCircle" class="act-btn console-circle pos-right" data-key="x" type="button"></button>
+          <button id="consoleCross" class="act-btn console-cross pos-bottom" data-key="z" type="button"></button>
+        </div>
+        <div class="console-meta">
+          <button id="consoleSelect" class="console-meta-btn" data-key="Shift_R" type="button"></button>
+          <button id="consoleStart" class="console-meta-btn" data-key="Return" type="button"></button>
+        </div>
       </div>
     </section>
   </main>
 
-  <!-- MODO MOUSE & TECLADO (LOGIN / MENUS) -->
+  <!-- MODO MOUSE & TECLADO (LOGIN / MENUS / NAVEGAR NO POKI) -->
   <main id="mouseView" class="mouse-grid hidden">
     <div id="touchPad" class="touch-pad">
-      <span class="zone-hint">TOUCHPAD · ARRASTE = MOUSE · TOQUE = CLIQUE</span>
+      <span class="zone-hint">TOUCHPAD · ARRASTE = MOUSE · TOQUE = CLIQUE ESQ · 2 DEDOS = CLIQUE DIR</span>
     </div>
     <div class="mouse-controls">
       <button id="leftClick" class="m-btn" type="button">Clique Esq</button>
@@ -136,6 +158,6 @@
   </main>
 </div>
 <script src="/static/jsqr.min.js?v=3"></script>
-<script src="/static/controller.js?v=3"></script>
+<script src="/static/controller.js?v=4"></script>
 </body>
 </html>

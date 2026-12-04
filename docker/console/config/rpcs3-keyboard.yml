@@ -1,0 +1,16 @@
+Player 1 Input:
+  Handler: Keyboard
+  Device: Keyboard
+  Config:
+    D-Pad Up: Up
+    D-Pad Down: Down
+    D-Pad Left: Left
+    D-Pad Right: Right
+    Cross: Z
+    Circle: X
+    Square: A
+    Triangle: S
+    L1: Q
+    R1: E
+    Start: Return
+    Select: Shift
