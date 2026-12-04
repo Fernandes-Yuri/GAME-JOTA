@@ -20,7 +20,9 @@ class Settings:
     min_inet_up: int = int(os.getenv("GAME_JOTA_MIN_INET_UP", "80"))
     min_inet_down: int = int(os.getenv("GAME_JOTA_MIN_INET_DOWN", "150"))
     preferred_region: str = os.getenv("GAME_JOTA_REGION", "BR")
-    auto_launch_app: str = os.getenv("GAME_JOTA_AUTO_LAUNCH", "sober")
+    # A imagem do console já sobe o Hub pelo autostart; Sober só quando
+    # pedido explicitamente (VM/fallback Roblox).
+    auto_launch_app: str = os.getenv("GAME_JOTA_AUTO_LAUNCH", "none")
     idle_timeout_sec: int = int(os.getenv("GAME_JOTA_IDLE_TIMEOUT_MIN", "10")) * 60
     max_session_sec: int = int(os.getenv("GAME_JOTA_MAX_SESSION_MIN", "150")) * 60
     disk_gb: int = int(os.getenv("GAME_JOTA_DISK_GB", "40"))

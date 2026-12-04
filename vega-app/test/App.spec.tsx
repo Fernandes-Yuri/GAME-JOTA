@@ -11,6 +11,7 @@ const mockExitApp = jest.fn();
 const mockStopSession = jest.fn();
 const mockStartSession = jest.fn();
 const mockFetchStatus = jest.fn();
+const mockSendHeartbeat = jest.fn();
 
 // O App roda sobre `@amazon-devices/react-native-kepler` (mapeado de
 // `react-native` no jest.config): mockamos hooks de TV/back e componentes.
@@ -47,6 +48,7 @@ jest.mock('@amazon-devices/webview', () => ({WebView: 'WebView'}));
 
 jest.mock('../src/api', () => ({
   fetchStatus: (...args: unknown[]) => mockFetchStatus(...args),
+  sendHeartbeat: (...args: unknown[]) => mockSendHeartbeat(...args),
   startSession: (...args: unknown[]) => mockStartSession(...args),
   stopSession: (...args: unknown[]) => mockStopSession(...args),
 }));
@@ -102,6 +104,7 @@ describe('App', () => {
     mockFetchStatus.mockResolvedValue(snapshot('IDLE'));
     mockStartSession.mockResolvedValue(snapshot('SEARCHING'));
     mockStopSession.mockResolvedValue(snapshot('IDLE'));
+    mockSendHeartbeat.mockResolvedValue({ok: true});
   });
 
   it('monta o standby e chama start no OK do controle', async () => {
@@ -144,6 +147,18 @@ describe('App', () => {
     };
     walk(screen.toJSON());
     expect(uri).toBe('http://jota.test:8088/');
+  });
+
+  it('em jogo a TV envia heartbeat para o watchdog não derrubar a sessão', async () => {
+    mockFetchStatus.mockResolvedValue(snapshot('READY'));
+    const screen = render(<App />);
+    await waitFor(() => {
+      expect(treeHasWebView(screen.toJSON())).toBe(true);
+    });
+    await waitFor(() => {
+      expect(mockSendHeartbeat).toHaveBeenCalled();
+    });
+    screen.unmount();
   });
 
   it('Voltar no jogo desmonta o WebView, volta ao standby e chama stop', async () => {

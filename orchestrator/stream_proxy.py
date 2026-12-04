@@ -44,6 +44,23 @@ _SKIP_REQUEST_HEADERS = _HOP_BY_HOP | {"host", "accept-encoding", "content-lengt
 _SKIP_RESPONSE_HEADERS = _HOP_BY_HOP | {"content-length", "content-encoding"}
 _LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 
+# Só estas rotas /api/* pertencem ao orquestrador. O Selkies também usa
+# /api/<display>/signaling/ e /api/apps etc. — as demais vão para o túnel.
+_ORCHESTRATOR_API_EXACT = {
+    "/api/status",
+    "/api/account",
+    "/api/offers",
+    "/api/qr.svg",
+    "/api/qr.png",
+}
+_ORCHESTRATOR_API_PREFIXES = ("/api/session/",)
+
+
+def _is_orchestrator_api(path: str) -> bool:
+    return path in _ORCHESTRATOR_API_EXACT or any(
+        path.startswith(prefix) for prefix in _ORCHESTRATOR_API_PREFIXES
+    )
+
 
 def _forward_request_headers(headers: httpx.Headers | dict) -> dict[str, str]:
     return {
@@ -163,10 +180,17 @@ def create_proxy(
         methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     )
     async def api_proxy(path: str, request: Request):
-        suffix = f"/api/{path}"
+        full_path = f"/api/{path}"
+        suffix = full_path
         if request.url.query:
             suffix += f"?{request.url.query}"
-        return await _proxy(request, api_base + suffix)
+        if _is_orchestrator_api(full_path):
+            return await _proxy(request, api_base + suffix)
+        # APIs do próprio Selkies (apps, clipboard, uploads, …) seguem o túnel.
+        tgt = target.load()
+        return await _proxy(
+            request, f"{tgt['scheme']}://{tgt['host']}:{tgt['port']}{suffix}"
+        )
 
     # ----------------------------------------- Selkies (HTTP, atrás do túnel)
     @app.api_route(

@@ -72,6 +72,8 @@ set_env GAME_JOTA_STREAM_PORT 8088
 set_env GAME_JOTA_STREAM_TUNNEL_PORT 18080
 set_env GAME_JOTA_PUBLIC_HOST "$LAN_IP"
 set_env GAME_JOTA_CONSOLE_IMAGE ghcr.io/fernandes-yuri/game-jota-console:latest
+# Hub do console sobe pelo autostart da imagem; Sober fica opt-in.
+set_env GAME_JOTA_AUTO_LAUNCH none
 sed -i "/^GAME_JOTA_LOCAL_WATCHDOG=/d" "$ENV_FILE"
 chmod 600 "$ENV_FILE"
 

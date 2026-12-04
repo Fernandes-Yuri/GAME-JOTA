@@ -89,6 +89,14 @@ export function startSession(): Promise<SessionStatus> {
   return request<SessionStatus>('/api/session/start', 'POST', 15000);
 }
 
+/**
+ * Mantém a sessão viva enquanto a TV está na tela de jogo (watchdog de
+ * ociosidade do orquestrador). Chamado em cada poll do jogo (~3 s).
+ */
+export function sendHeartbeat(): Promise<{ok: boolean}> {
+  return request<{ok: boolean}>('/api/session/heartbeat', 'POST', REQUEST_TIMEOUT_MS);
+}
+
 /** Voltar/encerrar: sincroniza saves e destrói a instância da sessão. */
 export function stopSession(): Promise<SessionStatus> {
   return request<SessionStatus>('/api/session/stop', 'POST', 20000);
