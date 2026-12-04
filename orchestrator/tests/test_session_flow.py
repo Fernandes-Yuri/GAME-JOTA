@@ -29,6 +29,7 @@ class FakeProvider(CloudProvider):
         self.created = 0
         self.destroyed: list[str] = []
         self.paused: list[str] = []
+        self.orphans: list[ActiveInstance] = []
 
     async def search_offers(self, region: str, max_dph: float) -> list[GpuOffer]:
         return [
@@ -75,7 +76,7 @@ class FakeProvider(CloudProvider):
         return True
 
     async def list_active(self) -> list[ActiveInstance]:
-        return []
+        return list(self.orphans)
 
     async def get_balance(self) -> AccountBalance:
         return AccountBalance(self.name, 5.5, 0)
@@ -192,6 +193,45 @@ def test_falha_no_selkies_ainda_salva_saves_e_destroi(tmp_path, monkeypatch):
     assert calls[-2:] == ["saves", "destroy"]
     assert provider.destroyed == ["42"]
     assert manager.state.instance is None
+
+
+def test_stop_destroi_orfaos_do_projeto_mas_nao_outras_cargas(tmp_path):
+    manager, provider, calls = make_manager(tmp_path)
+    provider.orphans = [
+        ActiveInstance("99", "vastai", "running", label="game-jota-console"),
+        ActiveInstance("100", "vastai", "running", label="outra-carga-do-usuario"),
+    ]
+
+    asyncio.run(manager.stop_session())
+
+    # só a instância do GAME-JOTA é destruída; a carga alheia permanece
+    assert provider.destroyed == ["99"]
+    assert manager.state.stage == "IDLE"
+
+
+def test_cancelar_durante_create_ainda_destroi_instancia_criada(tmp_path):
+    manager, provider, calls = make_manager(tmp_path)
+    entered = asyncio.Event()
+
+    async def hang_create(_offer):
+        provider.orphans.append(
+            ActiveInstance("77", "vastai", "running", label="game-jota-console")
+        )
+        entered.set()
+        await asyncio.Event().wait()
+
+    provider.create_instance = hang_create  # type: ignore[method-assign]
+
+    async def run() -> None:
+        await manager.start_session()
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        await manager.stop_session()
+
+    asyncio.run(run())
+
+    # a instância criada durante o cancelamento não fica órfã cobrando
+    assert provider.destroyed == ["77"]
+    assert manager.state.stage == "IDLE"
 
 
 def test_stop_encerra_tunel_e_nao_chama_destroy_sem_instancia(tmp_path):

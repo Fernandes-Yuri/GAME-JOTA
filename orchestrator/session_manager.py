@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -367,6 +368,7 @@ class SessionManager:
                 except Exception:
                     pass
                 self.state.instance = None
+            await self._destroy_orphans_best_effort()
             self.state.started_at = None
 
     def _should_launch_sober(self) -> bool:
@@ -661,6 +663,8 @@ class SessionManager:
         async with self._lock:
             if self._start_task and not self._start_task.done():
                 self._start_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await self._start_task
             self._set_stage("STOPPING", f"{reason} — destruindo GPU...")
             await self.input_bridge.close()
             await self._close_stream_tunnel()
@@ -675,12 +679,41 @@ class SessionManager:
                     logger.error("Failed to destroy instance %s: %s", self.state.instance.instance_id, exc)
                 self.state.instance = None
 
+            await self._destroy_orphans_best_effort()
+
             self.state.selected_offer = None
             self.state.started_at = None
             self.state.open_game_requested = False
             self.state.session_token = secrets.token_urlsafe(16)
             self._set_stage("IDLE", "GPU destruída. Pronto para nova sessão.")
             return self.snapshot()
+
+    async def _destroy_orphans_best_effort(self) -> list[str]:
+        """Destrói instâncias do GAME-JOTA que sobraram de um cancelamento.
+
+        Só considera labels do próprio projeto (``game-jota*``); nunca toca em
+        outras cargas do usuário. Executado no stop e no caminho de erro.
+        """
+        try:
+            active = await self.provider.list_active()
+        except Exception as exc:
+            logger.warning("Sweep de órfãos: falha ao listar instâncias (%s)", exc)
+            return []
+        destroyed: list[str] = []
+        for inst in active:
+            if not str(inst.label).startswith("game-jota"):
+                continue
+            try:
+                await self.provider.destroy_instance(inst.instance_id)
+                destroyed.append(inst.instance_id)
+                logger.warning(
+                    "Sweep: instância órfã %s destruída (label=%s)",
+                    inst.instance_id,
+                    inst.label,
+                )
+            except Exception as exc:
+                logger.error("Sweep: falha ao destruir órfã %s: %s", inst.instance_id, exc)
+        return destroyed
 
     async def panic_destroy_all(self) -> dict:
         await self.stop_session(reason="Botão de pânico acionado")

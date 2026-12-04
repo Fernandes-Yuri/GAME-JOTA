@@ -33,6 +33,7 @@ class ActiveInstance:
     dph: float = 0.0
     ssh_host: str = ""
     ssh_port: int = 22
+    label: str = ""
 
 
 @dataclass

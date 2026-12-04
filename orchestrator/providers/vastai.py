@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import re
 from typing import Optional
@@ -62,10 +63,24 @@ class VastAIProvider(CloudProvider):
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        stdout, stderr = await asyncio.wait_for(
-            proc.communicate(input=stdin_text.encode("utf-8") if stdin_text else None),
-            timeout=timeout_s,
-        )
+        try:
+            stdout, stderr = await asyncio.wait_for(
+                proc.communicate(input=stdin_text.encode("utf-8") if stdin_text else None),
+                timeout=timeout_s,
+            )
+        except asyncio.CancelledError:
+            # Nunca deixar o CLI vivo/criando instância após cancelar a sessão.
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+            with contextlib.suppress(Exception):
+                await proc.wait()
+            raise
+        except asyncio.TimeoutError:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+            with contextlib.suppress(Exception):
+                await proc.wait()
+            raise RuntimeError(f"vastai {' '.join(args[:2])} excedeu {timeout_s}s")
         out = stdout.decode("utf-8", errors="ignore").strip()
         if proc.returncode != 0:
             err = stderr.decode("utf-8", errors="ignore").strip()
@@ -214,6 +229,9 @@ class VastAIProvider(CloudProvider):
         direct_port = str(direct_port_entries[0].get("HostPort", "")) if direct_port_entries else ""
         ssh_host = direct_ip if (direct_ip and direct_port) else str(row.get("ssh_host") or "")
         ssh_port_str = direct_port if (direct_ip and direct_port) else str(row.get("ssh_port") or "22")
+        raw_label = row.get("label") or row.get("labels") or ""
+        if isinstance(raw_label, list):
+            raw_label = ",".join(str(item) for item in raw_label)
         return ActiveInstance(
             instance_id=str(row.get("id")),
             provider=self.name,
@@ -223,6 +241,7 @@ class VastAIProvider(CloudProvider):
             dph=round(float(row.get("dph_total") or 0.0), 4),
             ssh_host=ssh_host,
             ssh_port=int(ssh_port_str) if ssh_port_str.isdigit() else 22,
+            label=str(raw_label),
         )
 
     async def get_instance(self, instance_id: str) -> Optional[ActiveInstance]:
