@@ -3,8 +3,6 @@ from __future__ import annotations
 import asyncio
 import json
 
-import pytest
-
 from orchestrator.config import Settings
 from orchestrator.providers.base import (
     AccountBalance,

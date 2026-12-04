@@ -25,6 +25,10 @@ jobs:
           cache-dependency-path: orchestrator/requirements.txt
       - name: Install dependencies
         run: python -m pip install --upgrade pip -r orchestrator/requirements.txt
+      - name: pyflakes (lint de imports/variáveis)
+        run: |
+          python -m pip install --quiet pyflakes
+          python -m pyflakes orchestrator console-hub
       - name: pytest (orchestrator + console hub)
         run: python -m pytest orchestrator/tests console-hub/tests -q
 
