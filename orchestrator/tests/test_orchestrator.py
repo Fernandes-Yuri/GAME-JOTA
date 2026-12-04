@@ -83,14 +83,18 @@ def test_session_lifecycle_and_websocket_controller():
             ws.send_json({"type": "key", "key": "space", "pressed": True})
             ws.send_json({"type": "mouse_move", "dx": 15, "dy": -5})
             ws.send_json({"type": "text", "text": "hello\nrm -rf /"})
+            ws.send_json({"type": "key", "key": "Shift_R", "pressed": True})
+            ws.send_json({"type": "hub"})
+            hub_ack = ws.receive_json()
+            assert hub_ack == {"type": "hub_ack", "ok": True}
             # Invalid key should be ignored safely
             ws.send_json({"type": "key", "key": "; id", "pressed": True})
             ws.send_json({"type": "ping", "ts": 99999})
             ws.receive_json()
 
         after = client.get("/api/status").json()
-        assert after["input_events"] == 3
-        assert "\n" not in after["last_input"]
+        assert after["input_events"] == 5
+        assert after["last_input"] == "HUB"
 
         # Stop must destroy active mock instance
         stop_resp = client.post("/api/session/stop").json()

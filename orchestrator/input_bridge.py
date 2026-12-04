@@ -7,11 +7,14 @@ from typing import Optional
 
 logger = logging.getLogger("game-jota.input")
 
-ALLOWED_KEYS = {
-    "w", "a", "s", "d", "e", "f", "r", "q", "1", "2", "3", "4",
-    "space", "Shift_L", "Control_L", "Escape", "Return", "Tab",
-    "BackSpace", "Up", "Down", "Left", "Right",
-}
+ALLOWED_KEYS = (
+    set("abcdefghijklmnopqrstuvwxyz")
+    | set("0123456789")
+    | {
+        "space", "Shift_L", "Shift_R", "Control_L", "Alt_L", "Escape",
+        "Return", "Tab", "BackSpace", "Up", "Down", "Left", "Right",
+    }
+)
 
 REMOTE_RECEIVER_SCRIPT = (
     "export DISPLAY=:20; "
@@ -25,6 +28,8 @@ REMOTE_RECEIVER_SCRIPT = (
     "    MD) xdotool mousedown \"$rest\" >/dev/null 2>&1 ;; "
     "    MU) xdotool mouseup \"$rest\" >/dev/null 2>&1 ;; "
     "    TXT) xdotool type --delay 12 -- \"$rest\" >/dev/null 2>&1 ;; "
+    "    HUB) xdotool key --clearmodifiers alt+F4 >/dev/null 2>&1 || true; "
+    "         sleep 0.2; wmctrl -a 'GAME-JOTA Console' >/dev/null 2>&1 || true ;; "
     "  esac; "
     "done"
 )
@@ -125,6 +130,8 @@ class InputBridge:
             if not clean:
                 return None
             return f"TXT {clean}"
+        if ev_type == "hub":
+            return "HUB"
         return None
 
     async def send_event(self, payload: dict) -> bool:
