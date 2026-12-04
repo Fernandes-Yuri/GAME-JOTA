@@ -145,8 +145,9 @@ else
 fi
 DEST="r2:${R2_BUCKET}/${DEST_KEY}"
 
+# Flags SEMPRE antes do terminador "--": o que vem depois é posicional.
 RCLONE_ARGS=(
-  copyto -- "$REAL" "$DEST"
+  copyto
   --config /dev/null
   --transfers 1 --checkers 1
   --contimeout 15s --timeout 120s
@@ -154,11 +155,12 @@ RCLONE_ARGS=(
   --stats 0 --log-level ERROR
 )
 if [[ "$DRY_RUN" -eq 1 ]]; then
-  RCLONE_ARGS+=(--dry-run -v)
+  RCLONE_ARGS+=(--dry-run)
   printf 'DRY-RUN: %s -> %s (%s bytes)\n' "$REAL" "$DEST" "$SIZE_BYTES"
 else
   printf 'UPLOAD: %s -> %s (%s bytes)\n' "$REAL" "$DEST" "$SIZE_BYTES"
 fi
+RCLONE_ARGS+=(-- "$REAL" "$DEST")
 
 if ! "$RCLONE_BIN" "${RCLONE_ARGS[@]}"; then
   die "falha no rclone (verifique credenciais/permissão de escrita no bucket)" 6

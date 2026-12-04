@@ -69,6 +69,10 @@ def test_dry_run_valida_e_nao_envia_bytes(tmp_path):
     assert "r2:game-jota/roms/psp/Jogo Legal.iso" in args
     assert "--dry-run" in args
     assert str(rom) in args
+    # contrato rclone: flags antes do "--"; source/dest são os 2 últimos.
+    assert args[-3] == "--"
+    assert args[-2] == str(rom)
+    assert args[-1] == "r2:game-jota/roms/psp/Jogo Legal.iso"
     assert "DRY-RUN OK" in result.stdout
     assert "UPLOAD_OK" not in result.stdout
     # credenciais nunca aparecem em stdout/stderr
