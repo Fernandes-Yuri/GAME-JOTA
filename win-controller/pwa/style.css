@@ -571,7 +571,7 @@ html, body {
 
 /* Orb Flutuante Arrastável — Assistente Francisca (Streaming Hands-Free) */
 .voice-orb {
-  position: absolute;
+  position: fixed;
   left: 0;
   top: 0;
   width: 54px;
@@ -580,15 +580,15 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 45;
+  z-index: 60;
   touch-action: none;
   -webkit-user-select: none;
   user-select: none;
   cursor: grab;
   will-change: transform;
-  background: radial-gradient(circle at 32% 30%, rgba(96, 165, 250, 0.45), rgba(15, 23, 42, 0.82) 72%);
-  border: 1.5px solid rgba(96, 165, 250, 0.55);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45), 0 0 12px rgba(59, 130, 246, 0.25);
+  background: radial-gradient(circle at 32% 30%, rgba(96, 165, 250, 0.55), rgba(15, 23, 42, 0.88) 72%);
+  border: 2px solid rgba(56, 189, 248, 0.75);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5), 0 0 14px rgba(56, 189, 248, 0.4);
   transition: box-shadow 0.2s ease, border-color 0.2s ease;
 }
 .voice-orb .orb-ring {

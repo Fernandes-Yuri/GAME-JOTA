@@ -1439,17 +1439,19 @@
     });
   }
 
-  // Arrastar Orb livremente em 60 FPS (translate3d + mapDelta p/ modo Girar)
+  // Arrastar Orb livremente em 60 FPS (position: fixed na viewport + posição relativa 0..1)
   if (voiceOrb) {
     (function () {
-      var ORB_POS_KEY = "game_jota_orb_pos";
+      var ORB_POS_KEY = "game_jota_orb_ratio_v2";
       var orbSize = 54;
       var orbX = 0;
       var orbY = 0;
+      var ratioX = 0.88;
+      var ratioY = 0.78;
 
       function getBounds() {
-        var w = (appRoot && appRoot.clientWidth) || window.innerWidth;
-        var h = (appRoot && appRoot.clientHeight) || window.innerHeight;
+        var w = window.innerWidth || document.documentElement.clientWidth || 667;
+        var h = window.innerHeight || document.documentElement.clientHeight || 375;
         return {
           maxX: Math.max(8, w - orbSize - 8),
           maxY: Math.max(8, h - orbSize - 8)
@@ -1464,26 +1466,31 @@
         if (y > b.maxY) y = b.maxY;
         orbX = Math.round(x);
         orbY = Math.round(y);
+        ratioX = b.maxX > 8 ? (orbX - 8) / (b.maxX - 8) : 0.5;
+        ratioY = b.maxY > 8 ? (orbY - 8) / (b.maxY - 8) : 0.5;
         voiceOrb.style.transform = "translate3d(" + orbX + "px," + orbY + "px,0)";
       }
 
-      var bInit = getBounds();
-      var initX = bInit.maxX - 8;
-      var initY = bInit.maxY - 8;
+      function applyFromRatio() {
+        var b = getBounds();
+        applyOrbPos(8 + ratioX * (b.maxX - 8), 8 + ratioY * (b.maxY - 8));
+      }
+
       try {
         var saved = safeGetItem(ORB_POS_KEY);
         if (saved) {
           var p = JSON.parse(saved);
-          if (typeof p.x === "number" && typeof p.y === "number") {
-            initX = p.x;
-            initY = p.y;
+          if (typeof p.rx === "number" && typeof p.ry === "number" && p.rx >= 0 && p.rx <= 1 && p.ry >= 0 && p.ry <= 1) {
+            ratioX = p.rx;
+            ratioY = p.ry;
           }
         }
       } catch (e) {}
-      applyOrbPos(initX, initY);
+      applyFromRatio();
 
-      window.addEventListener("resize", function () {
-        applyOrbPos(orbX, orbY);
+      window.addEventListener("resize", applyFromRatio);
+      window.addEventListener("orientationchange", function () {
+        setTimeout(applyFromRatio, 180);
       });
 
       var dragId = null;
@@ -1503,17 +1510,18 @@
       }
 
       function moveOrb(cx, cy) {
-        var mapped = mapDelta(cx - startX, cy - startY);
-        if (!dragged && (Math.abs(mapped.dx) + Math.abs(mapped.dy) > 8)) {
+        var dx = cx - startX;
+        var dy = cy - startY;
+        if (!dragged && (Math.abs(dx) + Math.abs(dy) > 8)) {
           dragged = true;
         }
-        if (dragged) applyOrbPos(origX + mapped.dx, origY + mapped.dy);
+        if (dragged) applyOrbPos(origX + dx, origY + dy);
       }
 
       function endOrb() {
         dragId = null;
         if (dragged) {
-          safeSetItem(ORB_POS_KEY, JSON.stringify({ x: orbX, y: orbY }));
+          safeSetItem(ORB_POS_KEY, JSON.stringify({ rx: Number(ratioX.toFixed(3)), ry: Number(ratioY.toFixed(3)) }));
         } else {
           if (voiceStreamActive) stopVoiceStream(false);
           else startVoiceStream();
