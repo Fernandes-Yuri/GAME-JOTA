@@ -1142,9 +1142,11 @@
   var voiceToast = document.getElementById("voiceToast");
   var voiceToastTimer = null;
 
+  var VOICE_AUTOSTART_KEY = "game_jota_voice_autostart";
   var voiceStreamActive = false;
   var voiceStandby = false;
   var voicePaused = false;
+  var voiceAutoPending = false;
   var voiceResumeTimer = null;
   var audioCtx = null;
   var audioStream = null;
@@ -1301,6 +1303,7 @@
         try {
           var res = JSON.parse(xhr.responseText);
           if (res.voice_mode === "stop") {
+            safeSetItem(VOICE_AUTOSTART_KEY, "0");
             setOrbState("speaking");
             showVoiceToast(res.reply || "Microfone desligado", 3000);
             setTimeout(function () { stopVoiceStream(true); }, (res.duration_ms || 1200) + 300);
@@ -1399,6 +1402,8 @@
         try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
         return;
       }
+      safeSetItem(VOICE_AUTOSTART_KEY, "1");
+      voiceAutoPending = false;
       audioStream = stream;
       audioSource = audioCtx.createMediaStreamSource(stream);
       audioProcessor = audioCtx.createScriptProcessor(4096, 1, 1);
@@ -1548,8 +1553,13 @@
         if (dragged) {
           safeSetItem(ORB_POS_KEY, JSON.stringify({ rx: Number(ratioX.toFixed(3)), ry: Number(ratioY.toFixed(3)) }));
         } else {
-          if (voiceStreamActive) stopVoiceStream(false);
-          else startVoiceStream();
+          if (voiceStreamActive) {
+            safeSetItem(VOICE_AUTOSTART_KEY, "0");
+            voiceAutoPending = false;
+            stopVoiceStream(false);
+          } else {
+            startVoiceStream();
+          }
         }
       }
 
@@ -1600,6 +1610,35 @@
         window.addEventListener("mouseup", mu);
       });
     })();
+  }
+
+  // Auto-start da Íris se o microfone já foi autorizado antes
+  if (safeGetItem(VOICE_AUTOSTART_KEY) === "1") {
+    var AudioCtxCheck = window.AudioContext || window.webkitAudioContext;
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia && AudioCtxCheck) {
+      voiceAutoPending = true;
+      function tryAutoStartVoice() {
+        if (!voiceAutoPending || voiceStreamActive) return;
+        voiceAutoPending = false;
+        startVoiceStream();
+      }
+      // Tenta ligar logo após conectar; se o Safari exigir 1º gesto, liga no 1º toque na tela
+      setTimeout(function () {
+        if (voiceAutoPending && !voiceStreamActive && !document.hidden) {
+          tryAutoStartVoice();
+        }
+      }, 900);
+      function wakeAudioOnFirstGesture() {
+        if (audioCtx && audioCtx.state === "suspended" && audioCtx.resume) {
+          try { audioCtx.resume(); } catch (e) {}
+        }
+        if (voiceAutoPending && !voiceStreamActive) {
+          tryAutoStartVoice();
+        }
+      }
+      document.addEventListener("touchstart", wakeAudioOnFirstGesture, { passive: true });
+      document.addEventListener("mousedown", wakeAudioOnFirstGesture, { passive: true });
+    }
   }
 
   function resumeConnection() {
