@@ -20,7 +20,7 @@ func classifyContext(title string, window uint64) AppContext {
 		app   string
 		names []string
 	}{
-		{"roblox", []string{"roblox"}}, {"emulator", []string{"pcsx2", "rpcs3", "ppsspp", "dolphin"}}, {"browser", []string{"chrome", "edge", "firefox"}},
+		{"browser", []string{"chrome", "edge", "firefox", "brave", "opera"}}, {"roblox", []string{"roblox"}}, {"emulator", []string{"pcsx2", "rpcs3", "ppsspp", "dolphin"}},
 	} {
 		for _, name := range item.names {
 			if strings.Contains(lower, name) {
@@ -58,7 +58,9 @@ func (s *ControllerServer) endDrag() {
 	if s.dragTimer != nil {
 		s.dragTimer.Stop()
 	}
-	s.injector.SendMouseBtn("3", false)
+	if s.injector.IsButtonHeld("3") {
+		s.injector.SendMouseBtn("3", false)
+	}
 }
 func (s *ControllerServer) handleAPI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")

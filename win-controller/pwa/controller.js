@@ -1025,10 +1025,15 @@
   }
 
   // Pad de câmera (lado direito do gamepad):
-  // - Perfil Roblox 3D (wasd): arrasta = girar câmera 3D (ou cursor livre se alternar 🖱️ Cur),
+  // - Perfil Roblox 3D (wasd): arrasta = girar câmera 3D quando o Roblox está aberto
+  //   (ou cursor livre automaticamente fora do Roblox / quando alternar 🖱️ Cur),
   //   2 toques = botão esquerdo, 3 toques = botão direito
   // - Perfil Poki: cursor livre + duplo toque para clicar esquerdo
   var robloxCameraDrag = safeGetItem("roblox_camera_drag") !== "false";
+  var pcInRoblox = true;
+  function effectiveCameraDrag() {
+    return !!(currentProfile && currentProfile.id === "wasd" && robloxCameraDrag && pcInRoblox);
+  }
   bindTrackpad(cameraPad, {
     sensitivity: 1.6,
     tapButtons: function () {
@@ -1037,7 +1042,7 @@
       if (currentProfile.tapToClick) return { doubleBtn: 1, tripleBtn: 0 };
       return null;
     },
-    rightDrag: function () { return !!(currentProfile && currentProfile.id === "wasd" && robloxCameraDrag); },
+    rightDrag: effectiveCameraDrag,
     twoFingerRight: false
   });
 
@@ -1171,6 +1176,8 @@
     modeToggle.textContent = mouse ? "🖱️ Windows" : "🎮 Controle";
   }
   function applyContext(msg) {
+    pcInRoblox = (msg.app === "roblox");
+    renderCamModeBtn();
     var identity = String(msg.window || msg.title) + ":" + msg.app;
     if (identity === lastWindow) return;
     lastWindow = identity;
@@ -1194,10 +1201,11 @@
   var camModeBtn = document.getElementById("camModeBtn");
   function renderCamModeBtn() {
     if (!camModeBtn) return;
-    camModeBtn.textContent = robloxCameraDrag ? "🎥 Câm" : "🖱️ Cur";
-    camModeBtn.classList.toggle("active", robloxCameraDrag);
+    var active = robloxCameraDrag && pcInRoblox;
+    camModeBtn.textContent = active ? "🎥 Câm" : "🖱️ Cur";
+    camModeBtn.classList.toggle("active", active);
     if (cameraHint && currentProfile && currentProfile.id === "wasd") {
-      cameraHint.textContent = robloxCameraDrag
+      cameraHint.textContent = active
         ? "ARRASTE · CÂMERA · 2× ESQ · 3× DIR"
         : "ARRASTE · CURSOR · 2× ESQ · 3× DIR";
     }

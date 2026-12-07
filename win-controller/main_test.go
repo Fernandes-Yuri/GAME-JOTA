@@ -89,6 +89,12 @@ func TestConsoleV2(t *testing.T) {
 	if m.IsButtonHeld("3") {
 		t.Fatal("drag not released immediately")
 	}
+	// Ending drag when button 3 is NOT held must NOT send an orphaned RIGHTUP (opens Windows context menu)
+	evBefore := len(m.Events)
+	s.handlePayload(map[string]any{"type": "camera_drag", "active": false})
+	if len(m.Events) != evBefore {
+		t.Fatalf("unexpected orphaned mouse event on endDrag without held button 3: %v", m.Events[evBefore:])
+	}
 	s.handlePayload(map[string]any{"type": "mouse_wheel", "delta": float64(-120)})
 	s.handlePayload(map[string]any{"type": "text", "text": "çãé @./-_?! 😀"})
 	if !strings.Contains(strings.Join(m.Events, ","), "WHEEL,TXT:çãé @./-_?! 😀") {
@@ -106,7 +112,7 @@ func TestConsoleV2(t *testing.T) {
 	}
 }
 func TestContext(t *testing.T) {
-	for title, app := range map[string]string{"Roblox": "roblox", "PCSX2": "emulator", "RPCS3": "emulator", "PPSSPP": "emulator", "Dolphin": "emulator", "Google Chrome": "browser", "Microsoft Edge": "browser", "Firefox": "browser", "Notes": "desktop"} {
+	for title, app := range map[string]string{"Roblox": "roblox", "Roblox - Microsoft Edge": "browser", "PCSX2": "emulator", "RPCS3": "emulator", "PPSSPP": "emulator", "Dolphin": "emulator", "Google Chrome": "browser", "Microsoft Edge": "browser", "Firefox": "browser", "Notes": "desktop"} {
 		ctx := classifyContext(title, 42)
 		if ctx.Type != "context" || ctx.App != app || ctx.Window != 42 || ctx.Title != title {
 			t.Fatalf("%+v", ctx)
