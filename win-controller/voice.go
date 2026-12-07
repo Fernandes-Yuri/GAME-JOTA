@@ -19,9 +19,10 @@ const (
 	groqChatURL     = "https://api.groq.com/openai/v1/chat/completions"
 	deepseekChatURL = "https://api.deepseek.com/chat/completions"
 
-	groqSTTModel      = "whisper-large-v3-turbo"
-	groqChatModel     = "openai/gpt-oss-120b"
-	deepseekChatModel = "deepseek-chat"
+	groqSTTModel         = "whisper-large-v3-turbo"
+	groqSTTFallbackModel = "whisper-large-v3"
+	groqChatModel        = "openai/gpt-oss-120b"
+	deepseekChatModel    = "deepseek-chat"
 )
 
 const assistantSystemPrompt = `Você é a Íris, assistente de voz divertida e direta do console GAME-JOTA na TV da sala.
@@ -346,13 +347,7 @@ func voiceToolDefinitions() []map[string]any {
 	}
 }
 
-func (va *VoiceAssistant) groqTranscribe(audio []byte, filename string) (string, error) {
-	if va.cfg.GroqAPIKey == "" {
-		return "", fmt.Errorf("GROQ_API_KEY not configured for STT")
-	}
-	if filename == "" {
-		filename = "voice.m4a"
-	}
+func (va *VoiceAssistant) groqTranscribeModel(audio []byte, filename, model string) (string, error) {
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
 	part, err := mw.CreateFormFile("file", filename)
@@ -362,7 +357,7 @@ func (va *VoiceAssistant) groqTranscribe(audio []byte, filename string) (string,
 	if _, err := part.Write(audio); err != nil {
 		return "", err
 	}
-	_ = mw.WriteField("model", groqSTTModel)
+	_ = mw.WriteField("model", model)
 	_ = mw.WriteField("language", "pt")
 	_ = mw.WriteField("response_format", "json")
 	if err := mw.Close(); err != nil {
@@ -375,7 +370,7 @@ func (va *VoiceAssistant) groqTranscribe(audio []byte, filename string) (string,
 	}
 	req.Header.Set("Authorization", "Bearer "+va.cfg.GroqAPIKey)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
-	req.Header.Set("User-Agent", "Mozilla/5.0")
+	req.Header.Set("User-Agent", "GAME-JOTA/1.0")
 
 	resp, err := va.client.Do(req)
 	if err != nil {
@@ -384,7 +379,7 @@ func (va *VoiceAssistant) groqTranscribe(audio []byte, filename string) (string,
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode >= 300 {
-		return "", fmt.Errorf("groq stt status %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		return "", fmt.Errorf("groq stt (%s) status %d: %s", model, resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
 	var parsed struct {
 		Text string `json:"text"`
@@ -393,6 +388,30 @@ func (va *VoiceAssistant) groqTranscribe(audio []byte, filename string) (string,
 		return "", err
 	}
 	return strings.TrimSpace(parsed.Text), nil
+}
+
+func (va *VoiceAssistant) groqTranscribe(audio []byte, filename string) (string, error) {
+	if va.cfg.GroqAPIKey == "" {
+		return "", fmt.Errorf("GROQ_API_KEY not configured for STT")
+	}
+	if filename == "" {
+		filename = "voice.m4a"
+	}
+	t0 := time.Now()
+	text, err := va.groqTranscribeModel(audio, filename, groqSTTModel)
+	if err == nil {
+		log.Printf("[VOICE][STT] ok model=%s ms=%d bytes=%d text=%q", groqSTTModel, time.Since(t0).Milliseconds(), len(audio), text)
+		return text, nil
+	}
+	log.Printf("[VOICE][STT] primary failed (%v), trying fallback %s", err, groqSTTFallbackModel)
+	t1 := time.Now()
+	text2, err2 := va.groqTranscribeModel(audio, filename, groqSTTFallbackModel)
+	if err2 == nil {
+		log.Printf("[VOICE][STT] fallback ok model=%s ms=%d text=%q", groqSTTFallbackModel, time.Since(t1).Milliseconds(), text2)
+		return text2, nil
+	}
+	log.Printf("[VOICE][STT] fallback failed: %v", err2)
+	return "", err2
 }
 
 func (va *VoiceAssistant) callOpenAICompat(endpoint, apiKey, model string, messages []chatMessage) (chatMessage, error) {
@@ -417,7 +436,7 @@ func (va *VoiceAssistant) callOpenAICompat(endpoint, apiKey, model string, messa
 	}
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "Mozilla/5.0")
+	req.Header.Set("User-Agent", "GAME-JOTA/1.0")
 
 	resp, err := va.client.Do(req)
 	if err != nil {
@@ -441,19 +460,27 @@ func (va *VoiceAssistant) callOpenAICompat(endpoint, apiKey, model string, messa
 func (va *VoiceAssistant) callLLMWithFallback(messages []chatMessage) (chatMessage, string, error) {
 	var lastErr error
 	if va.cfg.GroqAPIKey != "" {
+		t0 := time.Now()
 		msg, err := va.callOpenAICompat(groqChatURL, va.cfg.GroqAPIKey, groqChatModel, messages)
-		if err == nil {
+		if err == nil && (strings.TrimSpace(msg.Content) != "" || len(msg.ToolCalls) > 0) {
+			log.Printf("[VOICE][LLM] ok provider=groq model=%s ms=%d tools=%d", groqChatModel, time.Since(t0).Milliseconds(), len(msg.ToolCalls))
 			return msg, "groq", nil
 		}
+		if err == nil {
+			err = fmt.Errorf("groq returned empty content without tool_calls")
+		}
 		lastErr = err
-		log.Printf("Voice Groq LLM failed, trying DeepSeek fallback: %v", err)
+		log.Printf("[VOICE][LLM] groq failed (%v), trying DeepSeek fallback", err)
 	}
 	if va.cfg.DeepSeekAPIKey != "" {
+		t1 := time.Now()
 		msg, err := va.callOpenAICompat(deepseekChatURL, va.cfg.DeepSeekAPIKey, deepseekChatModel, messages)
 		if err == nil {
+			log.Printf("[VOICE][LLM] fallback ok provider=deepseek model=%s ms=%d tools=%d", deepseekChatModel, time.Since(t1).Milliseconds(), len(msg.ToolCalls))
 			return msg, "deepseek", nil
 		}
 		lastErr = err
+		log.Printf("[VOICE][LLM] deepseek fallback failed: %v", err)
 	}
 	if lastErr == nil {
 		lastErr = fmt.Errorf("no LLM API key configured")

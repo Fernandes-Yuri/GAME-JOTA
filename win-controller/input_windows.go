@@ -439,15 +439,19 @@ func (w *WinInputInjector) Launch(id string) error {
 		go focusRoblox()
 		return nil
 	case "browser_poki":
-		for _, root := range []string{os.Getenv("ProgramFiles(x86)"), os.Getenv("ProgramFiles"), os.Getenv("LOCALAPPDATA")} {
-			for _, rel := range []string{"Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe"} {
+		for _, root := range []string{os.Getenv("LOCALAPPDATA"), os.Getenv("ProgramFiles"), os.Getenv("ProgramFiles(x86)")} {
+			for _, rel := range []string{
+				"BraveSoftware/Brave-Browser/Application/brave.exe",
+				"Microsoft/Edge/Application/msedge.exe",
+				"Google/Chrome/Application/chrome.exe",
+			} {
 				path := filepath.Join(root, filepath.FromSlash(rel))
 				if _, err := os.Stat(path); err == nil {
-					return startApp(path, "--new-window", "--start-fullscreen", "https://poki.com")
+					return startApp(path, "--app=https://poki.com/br", "--start-maximized")
 				}
 			}
 		}
-		return fmt.Errorf("Edge ou Chrome não encontrado")
+		return fmt.Errorf("Brave, Edge ou Chrome não encontrado")
 	}
 	return fmt.Errorf("Unknown app")
 }

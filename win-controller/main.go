@@ -70,6 +70,7 @@ type ControllerServer struct {
 	indexHTML       []byte
 	voice           *VoiceAssistant
 	presets         *RobloxPresetStore
+	logger          *RingFileLogger
 	caCertPEM       []byte
 
 	mu             sync.Mutex
@@ -140,6 +141,14 @@ func (s *ControllerServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/x-x509-ca-cert")
 		w.Header().Set("Content-Disposition", `attachment; filename="game-jota-ca.crt"`)
 		_, _ = w.Write(s.caCertPEM)
+		return
+	case "/api/logs":
+		if !s.authorizeRequest(r) {
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte(formatLogTail(s.logger, 120)))
 		return
 	case "/api/voice", "/api/voice/text", "/api/voice/status":
 		s.handleVoiceAPI(w, r)
@@ -544,6 +553,7 @@ func (s *ControllerServer) handleVoiceAPI(w http.ResponseWriter, r *http.Request
 		}
 		res, err := s.voice.ProcessText(body.Text, speak)
 		if err != nil {
+			log.Printf("[VOICE][API] /api/voice/text error: %v", err)
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
@@ -574,6 +584,7 @@ func (s *ControllerServer) handleVoiceAPI(w http.ResponseWriter, r *http.Request
 		standby := r.URL.Query().Get("standby") == "1"
 		res, err := s.voice.ProcessAudioWithMode(audio, filename, speak, standby)
 		if err != nil {
+			log.Printf("[VOICE][API] /api/voice error (bytes=%d standby=%v): %v", len(audio), standby, err)
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
@@ -585,6 +596,9 @@ func (s *ControllerServer) handleVoiceAPI(w http.ResponseWriter, r *http.Request
 func main() {
 	exePath, _ := os.Executable()
 	exeDir := filepath.Dir(exePath)
+
+	appLogger := initAppLogger(filepath.Join(exeDir, "game-jota.log"))
+	defer appLogger.Close()
 
 	host := flag.String("host", "0.0.0.0", "Listen host")
 	port := flag.Int("port", 8787, "HTTP listen port")
@@ -630,6 +644,7 @@ func main() {
 	defer injector.ReleaseAll()
 
 	srv := NewControllerServer(injector, *token, *robloxRightDrag)
+	srv.logger = appLogger
 	if cfgRoot, err := os.UserConfigDir(); err == nil {
 		srv.presets = NewRobloxPresetStore(filepath.Join(cfgRoot, "game-jota", "roblox-presets.json"), nil)
 	}
