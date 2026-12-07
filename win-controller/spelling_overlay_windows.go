@@ -61,6 +61,7 @@ const (
 	dtSingleLine     = 0x00000020
 	dtWordBreak      = 0x00000010
 	smCxScreen       = 0
+	smCyScreen       = 1
 	bkTransparent    = 1
 )
 
@@ -135,6 +136,7 @@ func runSpellingOverlayLoop(ready chan struct{}) {
 	procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 
 	screenW, _, _ := procGetSystemMetrics.Call(smCxScreen)
+	screenH, _, _ := procGetSystemMetrics.Call(smCyScreen)
 	w := int32(820)
 	if screenW > 0 {
 		w = int32(screenW) * 62 / 100
@@ -145,12 +147,15 @@ func runSpellingOverlayLoop(ready chan struct{}) {
 			w = 1100
 		}
 	}
-	h := int32(148)
+	h := int32(154)
 	x := int32(0)
 	if int32(screenW) > w {
 		x = (int32(screenW) - w) / 2
 	}
-	y := int32(28)
+	y := int32(220)
+	if int32(screenH) > h {
+		y = (int32(screenH) - h) / 2
+	}
 
 	overlayMu.Lock()
 	overlayW = w
@@ -167,8 +172,8 @@ func runSpellingOverlayLoop(ready chan struct{}) {
 		0, 0, hInst, 0,
 	)
 	if hwnd != 0 {
-		// Semi-transparent (~82% opacity) so the game remains visible underneath
-		procSetLayeredWindowAttrs.Call(hwnd, 0, 210, lwaAlpha)
+		// Semi-transparent (~73% opacity) so the game/search stays visible underneath
+		procSetLayeredWindowAttrs.Call(hwnd, 0, 185, lwaAlpha)
 	}
 
 	overlayMu.Lock()

@@ -793,7 +793,7 @@ html, body {
 /* Card transparente persistente para a criança ler e digitar sozinha */
 .spelling-card {
   position: fixed;
-  top: 8px;
+  top: 44px;
   left: 50%;
   transform: translateX(-50%);
   min-width: 240px;
