@@ -10,7 +10,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="icon" type="image/png" href="/static/icon-192.png" />
   <title>GAME-JOTA Controle</title>
-  <link rel="stylesheet" href="/static/style.css?v=15" />
+  <link rel="stylesheet" href="/static/style.css?v=16" />
 </head>
 <body>
 <div id="appRoot" class="app-root" data-profile="poki">
@@ -70,13 +70,14 @@
       <div class="camera-col">
         <div class="camera-tools">
           <button id="camModeBtn" class="cam-tool-btn cam-mode active" type="button">🎥 Câm</button>
+          <button id="quickKbdBtn" class="cam-tool-btn cam-kbd" type="button">⌨️</button>
           <button class="cam-tool-btn" data-command="up" type="button">Zoom +</button>
           <button class="cam-tool-btn" data-command="down" type="button">Zoom −</button>
           <button id="gainBtn" class="cam-tool-btn cam-gain" type="button">1x</button>
         </div>
         <div id="cameraPad" class="camera-pad">
           <span class="pad-feedback hidden"></span>
-          <span id="cameraHint" class="zone-hint">ARRASTE · CÂMERA · 2× ESQ · 3× DIR</span>
+          <span id="cameraHint" class="zone-hint">ARRASTE · CÂMERA · 2× CLIQUE</span>
         </div>
       </div>
 
@@ -137,10 +138,19 @@
   </div>
   <div id="spellingWord" class="spelling-word"></div>
 </div>
+<div id="quickTypeBar" class="quick-type-bar hidden">
+  <form id="quickTypeForm" class="quick-type-form">
+    <input id="quickTextInput" type="text" placeholder="Digite aqui e aperte Enviar..." autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" />
+    <button id="quickBackBtn" class="qt-btn" type="button" aria-label="Apagar no PC">⌫</button>
+    <button id="quickEnterBtn" class="qt-btn" type="button" aria-label="Enter no PC">↵</button>
+    <button class="qt-btn qt-send" type="submit">Enviar</button>
+    <button id="quickTypeClose" class="qt-btn qt-close" type="button" aria-label="Fechar teclado">✕</button>
+  </form>
+</div>
 <div id="voiceOrb" class="voice-orb" role="button" aria-label="Assistente Íris">
   <div class="orb-ring"></div>
   <div class="orb-core"></div>
 </div>
-<script src="/static/controller.js?v=17"></script>
+<script src="/static/controller.js?v=18"></script>
 </body>
 </html>

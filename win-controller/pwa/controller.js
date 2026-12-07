@@ -52,7 +52,7 @@
       emoji: "🎮",
       layout: "diamond",
       stickHint: "W A S D",
-      cameraHint: "ARRASTE · CÂMERA · 2× ESQ · 3× DIR",
+      cameraHint: "ARRASTE · CÂMERA · 2× CLIQUE",
       tapToClick: false,
       stick: { up: "w", down: "s", left: "a", right: "d" },
       buttons: {
@@ -208,7 +208,7 @@
   // Hard block pull-to-refresh / rubber-band scroll no iOS 15 Safari
   // -------------------------------------------------------------------
   document.addEventListener("touchmove", function (e) {
-    if (e.target && (e.target.id === "textInput" || e.target.id === "manualTokenInput")) return;
+    if (e.target && (e.target.id === "textInput" || e.target.id === "manualTokenInput" || e.target.id === "quickTextInput")) return;
     e.preventDefault();
   }, { passive: false });
 
@@ -1029,7 +1029,7 @@
   // Pad de câmera (lado direito do gamepad):
   // - Perfil Roblox 3D (wasd): arrasta = girar câmera 3D quando o Roblox está aberto
   //   (ou cursor livre automaticamente fora do Roblox / quando alternar 🖱️ Cur),
-  //   2 toques = botão esquerdo, 3 toques = botão direito
+  //   2 toques = botão esquerdo (sem 3 toques = botão direito para não abrir submenu acidental)
   // - Perfil Poki: cursor livre + duplo toque para clicar esquerdo
   var robloxCameraDrag = safeGetItem("roblox_camera_drag") !== "false";
   var pcInRoblox = true;
@@ -1040,7 +1040,7 @@
     sensitivity: 1.6,
     tapButtons: function () {
       if (!currentProfile) return null;
-      if (currentProfile.id === "wasd") return { doubleBtn: 1, tripleBtn: 3 };
+      if (currentProfile.id === "wasd") return { doubleBtn: 1, tripleBtn: 0 };
       if (currentProfile.tapToClick) return { doubleBtn: 1, tripleBtn: 0 };
       return null;
     },
@@ -1208,8 +1208,8 @@
     camModeBtn.classList.toggle("active", active);
     if (cameraHint && currentProfile && currentProfile.id === "wasd") {
       cameraHint.textContent = active
-        ? "ARRASTE · CÂMERA · 2× ESQ · 3× DIR"
-        : "ARRASTE · CURSOR · 2× ESQ · 3× DIR";
+        ? "ARRASTE · CÂMERA · 2× CLIQUE"
+        : "ARRASTE · CURSOR · 2× CLIQUE";
     }
   }
   if (camModeBtn) {
@@ -1286,6 +1286,66 @@
       if (e && e.stopPropagation) e.stopPropagation();
       renderSpellingCard(false, "");
       send({ type: "close_spelling_card" });
+    });
+  }
+
+  // Teclado rápido do iPhone direto no controle do Roblox (para digitar buscas/chat)
+  var quickKbdBtn = document.getElementById("quickKbdBtn");
+  var quickTypeBar = document.getElementById("quickTypeBar");
+  var quickTypeForm = document.getElementById("quickTypeForm");
+  var quickTextInput = document.getElementById("quickTextInput");
+  var quickBackBtn = document.getElementById("quickBackBtn");
+  var quickEnterBtn = document.getElementById("quickEnterBtn");
+  var quickTypeClose = document.getElementById("quickTypeClose");
+  function setQuickTypeOpen(open) {
+    if (!quickTypeBar) return;
+    quickTypeBar.classList.toggle("hidden", !open);
+    if (spellingCard) spellingCard.classList.toggle("with-kbd", open);
+    if (open && quickTextInput) {
+      try { quickTextInput.focus(); } catch (e) {}
+    } else if (quickTextInput) {
+      try { quickTextInput.blur(); } catch (e) {}
+    }
+  }
+  if (quickKbdBtn) {
+    quickKbdBtn.addEventListener("click", function (e) {
+      if (e && e.preventDefault) e.preventDefault();
+      var isHidden = quickTypeBar && quickTypeBar.classList.contains("hidden");
+      setQuickTypeOpen(!!isHidden);
+    });
+  }
+  if (quickTypeClose) {
+    quickTypeClose.addEventListener("click", function (e) {
+      if (e && e.preventDefault) e.preventDefault();
+      setQuickTypeOpen(false);
+    });
+  }
+  if (quickBackBtn) {
+    quickBackBtn.addEventListener("click", function (e) {
+      if (e && e.preventDefault) e.preventDefault();
+      send({ type: "key", key: "BackSpace", pressed: true });
+      setTimeout(function () { send({ type: "key", key: "BackSpace", pressed: false }); }, 40);
+    });
+  }
+  if (quickEnterBtn) {
+    quickEnterBtn.addEventListener("click", function (e) {
+      if (e && e.preventDefault) e.preventDefault();
+      send({ type: "key", key: "Return", pressed: true });
+      setTimeout(function () { send({ type: "key", key: "Return", pressed: false }); }, 40);
+    });
+  }
+  if (quickTypeForm && quickTextInput) {
+    quickTypeForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var val = quickTextInput.value;
+      if (val) {
+        send({ type: "text", text: val });
+        quickTextInput.value = "";
+      }
+      setTimeout(function () {
+        send({ type: "key", key: "Return", pressed: true });
+        setTimeout(function () { send({ type: "key", key: "Return", pressed: false }); }, 40);
+      }, 80);
     });
   }
   // -------------------------------------------------------------------

@@ -369,22 +369,19 @@ test("shutdown requires two taps within confirmation timeout",()=>{
  e.fireClick(btn);assert.deepEqual(e.requests,[{method:"POST",path:"/api/system",body:{action:"shutdown"}}]);
 });
 
-test("Roblox touchpad: 2 taps = left click, 3 taps = right click, no ghost camera_drag",()=>{
+test("Roblox touchpad: 2 taps = instant left click, no right-click submenu on multi-tap",()=>{
  const e=boot();e.gameJota().setProfile("wasd");
  const tap=()=>{e.fireTouch(e.elements.cameraPad,"touchstart",[{x:10,y:10}]);e.fireTouch(e.elements.cameraPad,"touchend",[{x:10,y:10}]);};
  // 1 tap -> nothing
  e.clearSent();tap();e.flushTimers();
  assert.deepEqual(e.sent(),[]);
- // 2 taps -> left click (button 1), no camera_drag
- e.clearSent();tap();tap();e.flushTimers();e.flushTimers();
+ // 2 taps -> instant left click (button 1), no camera_drag
+ e.clearSent();tap();tap();e.flushTimers();
  assert.deepEqual(JSON.parse(JSON.stringify(e.sent())),[
   {type:"mouse_btn",button:1,pressed:true},
   {type:"mouse_btn",button:1,pressed:false},
  ]);
- // 3 taps -> right click (button 3) immediately, no camera_drag
+ // 3 rapid taps -> never sends right click (button 3)
  e.clearSent();tap();tap();tap();e.flushTimers();
- assert.deepEqual(JSON.parse(JSON.stringify(e.sent())),[
-  {type:"mouse_btn",button:3,pressed:true},
-  {type:"mouse_btn",button:3,pressed:false},
- ]);
+ assert.equal(e.sent().some(m=>m.type==="mouse_btn"&&m.button===3),false);
 });
