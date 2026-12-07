@@ -56,7 +56,7 @@
       tapToClick: false,
       stick: { up: "w", down: "s", left: "a", right: "d" },
       buttons: {
-        top: { key: "Escape", label: "MENU", sub: "ESC" },
+        top: { key: "q", label: "DASH", sub: "Q" },
         left: { key: "Shift_L", label: "CORRER", sub: "SHIFT" },
         right: { key: "e", label: "AÇÃO", sub: "E" },
         bottom: { key: "space", label: "PULAR", sub: "ESPAÇO" },
@@ -598,6 +598,8 @@
         var msg = JSON.parse(ev.data);
         if (msg.type === "context") {
           applyContext(msg);
+        } else if (msg.type === "button_preset" && msg.preset) {
+          applyButtonPreset(msg.preset);
         } else if (msg.type === "spelling_card") {
           renderSpellingCard(!!msg.visible, msg.word || "");
         } else if (msg.type === "control_override") {
@@ -1268,6 +1270,52 @@
       clearTimeout(timer);armed=false;btn.textContent=label;api("/api/system",{action:action});
     });
   })(systems[si]);
+  var extraKeyBtns = [
+    document.getElementById("extraKey0"),
+    document.getElementById("extraKey1"),
+    document.getElementById("extraKey2"),
+    document.getElementById("extraKey3")
+  ];
+  var presetCycleBtn = document.getElementById("presetCycleBtn");
+  function applyButtonPreset(preset) {
+    if (!preset) return;
+    releaseAllKeys();
+    var wasd = findProfile("wasd");
+    if (wasd && preset.top_btn && preset.top_btn.key) {
+      wasd.buttons.top = {
+        key: preset.top_btn.key,
+        label: preset.top_btn.label || String(preset.top_btn.key).toUpperCase(),
+        sub: preset.top_btn.sub || String(preset.top_btn.key).toUpperCase()
+      };
+      if (currentProfile && currentProfile.id === "wasd") {
+        renderProfile();
+      }
+    }
+    var extras = preset.extras || [];
+    for (var ei = 0; ei < extraKeyBtns.length; ei++) {
+      var ebtn = extraKeyBtns[ei];
+      if (!ebtn) continue;
+      var ecfg = extras[ei];
+      if (ecfg && ecfg.key) {
+        ebtn.classList.remove("hidden");
+        ebtn.setAttribute("data-key", ecfg.key);
+        setButtonContent(ebtn, ecfg.label || String(ecfg.key).toUpperCase(), ecfg.sub || String(ecfg.key).toUpperCase());
+      } else {
+        ebtn.classList.add("hidden");
+        if (ebtn.removeAttribute) ebtn.removeAttribute("data-key");
+      }
+    }
+    if (presetCycleBtn && preset.name) {
+      presetCycleBtn.textContent = "⚡ " + preset.name;
+    }
+  }
+  if (presetCycleBtn) {
+    presetCycleBtn.addEventListener("click", function (e) {
+      if (e && e.preventDefault) e.preventDefault();
+      send({ type: "set_button_preset", preset_id: "cycle" });
+    });
+  }
+
   var spellingCard = document.getElementById("spellingCard");
   var spellingWordEl = document.getElementById("spellingWord");
   var spellingCloseBtn = document.getElementById("spellingCloseBtn");

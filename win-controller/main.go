@@ -69,6 +69,7 @@ type ControllerServer struct {
 	staticHandler   http.Handler
 	indexHTML       []byte
 	voice           *VoiceAssistant
+	presets         *RobloxPresetStore
 	caCertPEM       []byte
 
 	mu             sync.Mutex
@@ -101,6 +102,7 @@ func NewControllerServer(injector InputInjector, token string, robloxRightDrag b
 		startedAt:       time.Now(),
 		staticHandler:   http.FileServer(http.FS(sub)),
 		indexHTML:       indexHTML,
+		presets:         NewRobloxPresetStore("", nil),
 		wsClients:       make(map[*wsClient]struct{}),
 	}
 	s.voice = NewVoiceAssistant(VoiceConfig{VoiceName: defaultEdgeVoice, HTTPSPort: 8788}, s)
@@ -265,6 +267,16 @@ func (s *ControllerServer) handlePayload(payload map[string]any) map[string]any 
 			"visible": false,
 			"word":    "",
 		})
+	case "set_button_preset":
+		if s.presets != nil {
+			presetID, _ := payload["preset_id"].(string)
+			if presetID == "cycle" || presetID == "" {
+				s.presets.CyclePreset()
+				s.BroadcastJSON(s.presets.ActivePayload())
+			} else if _, ok := s.presets.SelectPreset(presetID); ok {
+				s.BroadcastJSON(s.presets.ActivePayload())
+			}
+		}
 	}
 	return nil
 }
@@ -417,14 +429,28 @@ func (s *ControllerServer) handleWS(w http.ResponseWriter, r *http.Request) {
 		defer ticker.Stop()
 		var previous AppContext
 		first := true
+		placeTick := 0
 		for {
 			ctx := s.injector.Foreground()
 			if first || ctx != previous {
+				wasFirst := first
 				first = false
 				previous = ctx
 				if err := client.sendJSON(ctx); err != nil {
 					conn.Close()
 					return
+				}
+				if wasFirst && s.presets != nil {
+					if err := client.sendJSON(s.presets.ActivePayload()); err != nil {
+						conn.Close()
+						return
+					}
+				}
+			}
+			placeTick++
+			if s.presets != nil && ctx.App == "roblox" && placeTick%6 == 0 {
+				if _, _, changed := s.presets.SyncDetectedPlace(); changed {
+					s.BroadcastJSON(s.presets.ActivePayload())
 				}
 			}
 			select {
@@ -604,6 +630,9 @@ func main() {
 	defer injector.ReleaseAll()
 
 	srv := NewControllerServer(injector, *token, *robloxRightDrag)
+	if cfgRoot, err := os.UserConfigDir(); err == nil {
+		srv.presets = NewRobloxPresetStore(filepath.Join(cfgRoot, "game-jota", "roblox-presets.json"), nil)
+	}
 	voiceCfg := loadVoiceConfig(*voiceEnv, *httpsPort)
 	srv.voice = NewVoiceAssistant(voiceCfg, srv)
 

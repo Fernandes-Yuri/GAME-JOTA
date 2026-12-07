@@ -10,7 +10,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="icon" type="image/png" href="/static/icon-192.png" />
   <title>GAME-JOTA Controle</title>
-  <link rel="stylesheet" href="/static/style.css?v=19" />
+  <link rel="stylesheet" href="/static/style.css?v=20" />
 </head>
 <body>
 <div id="appRoot" class="app-root" data-profile="poki">
@@ -31,6 +31,7 @@
       </div>
 
       <div class="hud-group hud-actions">
+        <button class="hud-btn hud-esc" data-key="Escape" type="button">ESC</button>
         <button id="gamesBtn" class="hud-btn" type="button">🏠 Jogos</button>
         <button id="autoBtn" class="hud-btn" type="button">🤖</button>
         <button class="hud-btn" data-command="fullscreen" type="button">⛶</button>
@@ -78,6 +79,13 @@
         <div id="cameraPad" class="camera-pad">
           <span class="pad-feedback hidden"></span>
           <span id="cameraHint" class="zone-hint">ARRASTE · CÂMERA · 2× CLIQUE</span>
+        </div>
+        <div id="extraKeysBar" class="extra-keys-bar">
+          <button id="extraKey0" class="extra-key-btn" data-key="f" type="button"><span class="btn-lbl">F</span><span class="btn-sub">F</span></button>
+          <button id="extraKey1" class="extra-key-btn" data-key="r" type="button"><span class="btn-lbl">R</span><span class="btn-sub">R</span></button>
+          <button id="extraKey2" class="extra-key-btn" data-key="1" type="button"><span class="btn-lbl">1</span><span class="btn-sub">ITEM</span></button>
+          <button id="extraKey3" class="extra-key-btn" data-key="2" type="button"><span class="btn-lbl">2</span><span class="btn-sub">ITEM</span></button>
+          <button id="presetCycleBtn" class="extra-preset-btn" type="button">⚡ Padrão</button>
         </div>
       </div>
 
@@ -199,6 +207,6 @@
   <div class="orb-ring"></div>
   <div class="orb-core"></div>
 </div>
-<script src="/static/controller.js?v=21"></script>
+<script src="/static/controller.js?v=22"></script>
 </body>
 </html>

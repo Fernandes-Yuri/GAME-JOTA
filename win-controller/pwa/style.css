@@ -490,7 +490,11 @@ html, body {
 .act-poki-a { background: radial-gradient(circle at 30% 30%, #22c55e, #15803d); border-color: #86efac; }
 .act-poki-b { background: radial-gradient(circle at 30% 30%, #f97316, #c2410c); border-color: #fdba74; }
 
-/* Cores próprias do perfil Roblox 3D (Correr âmbar, Ação azul, Ataque vermelho) */
+/* Cores próprias do perfil Roblox 3D (Topo dinâmico ciano, Correr âmbar, Ação azul, Ataque vermelho) */
+.app-root[data-profile="wasd"] #actTop {
+  background: radial-gradient(circle at 30% 30%, #06b6d4, #0e7490);
+  border-color: #67e8f9;
+}
 .app-root[data-profile="wasd"] #actLeft {
   background: radial-gradient(circle at 30% 30%, #f59e0b, #b45309);
   border-color: #fde68a;
@@ -667,7 +671,58 @@ html, body {
   border-color: #93c5fd;
   color: #fff;
 }
-.app-root:not([data-profile="wasd"]) .camera-tools { display:none; }
+.app-root:not([data-profile="wasd"]) .camera-tools,
+.app-root:not([data-profile="wasd"]) .extra-keys-bar { display:none; }
+.hud-btn.hud-esc {
+  background: rgba(71, 85, 105, 0.9);
+  border-color: rgba(148, 163, 184, 0.55);
+  padding: 5px 7px;
+  font-size: 10px;
+}
+.extra-keys-bar {
+  display: flex;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.extra-key-btn {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  border-radius: 10px;
+  border: 1px solid rgba(96, 165, 250, 0.45);
+  background: linear-gradient(180deg, #1d2c5a 0%, #111b38 100%);
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.35);
+  transition: transform 0.05s ease, background 0.05s ease;
+}
+.extra-key-btn .btn-lbl { font-size: 13px; font-weight: 900; line-height: 1; }
+.extra-key-btn .btn-sub { font-size: 8px; opacity: 0.72; margin-top: 2px; line-height: 1; }
+.extra-key-btn.pressed {
+  transform: scale(0.93);
+  background: linear-gradient(180deg, #38bdf8 0%, #2563eb 100%);
+  border-color: #bae6fd;
+}
+.extra-preset-btn {
+  flex: 1.25;
+  min-width: 0;
+  height: 40px;
+  border-radius: 10px;
+  border: 1px solid rgba(167, 139, 250, 0.65);
+  background: linear-gradient(135deg, rgba(109, 40, 217, 0.85), rgba(37, 99, 235, 0.85));
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 0 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  touch-action: manipulation;
+}
 .sofa-bar {display:flex; flex-wrap:wrap; gap:4px; grid-column:1/-1;}
 .sofa-bar button,.system-bar button,.game-card {background:#232c3d;color:#fff;border:1px solid #475569;border-radius:10px;padding:10px;}
 .sofa-bar button {flex:1;padding:8px 5px;min-height:36px;}

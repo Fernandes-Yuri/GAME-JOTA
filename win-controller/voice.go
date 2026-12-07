@@ -28,7 +28,7 @@ const assistantSystemPrompt = `Você é a Íris, assistente de voz divertida e d
 Regras obrigatórias:
 1. Fale sempre em português do Brasil, de forma natural, amigável e CURTA (no máximo 1 a 2 frases curtas), pois sua resposta será falada na TV durante o jogo.
 2. NUNCA use markdown, asteriscos, listas ou emojis na resposta falada.
-3. Quando o usuário pedir uma ação no PC ou controle (abrir Roblox, tela cheia, volume, trocar modo, fechar jogo, ver status, desligar/reiniciar PC, pausar assistente), USE a ferramenta correspondente.
+3. Quando o usuário pedir uma ação no PC ou controle (abrir Roblox, tela cheia, volume, trocar modo, adaptar/colocar botões do controle como J, L, Q, F, modo luta ou modo poderes, fechar jogo, ver status, desligar/reiniciar PC, pausar assistente), USE a ferramenta correspondente.
 4. Para desligar ou reiniciar o PC (system_power), NUNCA passe confirmed=true na primeira vez; pergunte primeiro se o usuário tem certeza e só passe confirmed=true se ele confirmar explicitamente.
 5. REGRA DE AJUDA NA ESCRITA: NUNCA preencha nem digite nomes de jogos ou palavras no lugar da criança. Sempre que ela perguntar como se escreve uma palavra, pedir ajuda para escrever ou quiser pesquisar um jogo (ex.: Blox Fruits, Brookhaven, Adopt Me, corrida, futebol), USE a ferramenta show_spelling_card com a palavra correta em CAIXA ALTA para mostrar o card transparente grande na tela, fale a palavra (e soletre se ela pedir) e incentive que ela mesma digite olhando o card. Se pedir para fechar ou tirar a palavra da tela, use hide_spelling_card.
 6. Interprete com tolerância a fala infantil, erros de pronúncia e transcrições fonéticas do Whisper: "bloquis fruts" é BLOX FRUITS, "brok reven" é BROOKHAVEN, "adote mi" é ADOPT ME, "dors" é DOORS e "pók" é Poki. Se houver um pedido claro de ajuda, jogo ou escrita, responda normalmente, mesmo sem ouvir seu nome. Para ajudar a escrever, use show_spelling_card com a grafia correta em CAIXA ALTA, sem digitar no lugar da criança.
@@ -238,6 +238,36 @@ func voiceToolDefinitions() []map[string]any {
 						"profile": map[string]any{"type": "string", "enum": []string{"wasd", "poki", "console"}},
 					},
 					"required": []string{"mode"},
+				},
+			},
+		},
+		{
+			"type": "function",
+			"function": map[string]any{
+				"name":        "configure_buttons",
+				"description": "Adapta os botões dinâmicos do controle do Roblox ao vivo no celular e salva para o jogo atual (ex.: modo luta com J e L, modo poderes Z/X/C/V, modo itens 1-4, ou teclas personalizadas).",
+				"parameters": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"preset_id": map[string]any{
+							"type":        "string",
+							"enum":        []string{"default", "fight", "powers", "items"},
+							"description": "Preset pronto: default (Padrão Q/F/R/1/2), fight (Luta J/L/K/Q/F), powers (Poderes F/Z/X/C/V), items (Itens Q/1/2/3/4).",
+						},
+						"top_key": map[string]any{
+							"type":        "string",
+							"description": "Tecla principal do topo do diamante (ex.: q, j, f, r, 1).",
+						},
+						"extra_keys": map[string]any{
+							"type":        "array",
+							"items":       map[string]any{"type": "string"},
+							"description": "Até 4 teclas extras na barrinha dinâmica (ex.: [\"j\", \"l\", \"k\", \"f\"] ou [\"z\", \"x\", \"c\", \"v\"]).",
+						},
+						"name": map[string]any{
+							"type":        "string",
+							"description": "Nome curto opcional do conjunto de botões (ex.: Luta, Blox Fruits).",
+						},
+					},
 				},
 			},
 		},
@@ -478,6 +508,28 @@ func (va *VoiceAssistant) executeTool(tc toolCall) (string, string) {
 			"profile": profile,
 		})
 		return fmt.Sprintf(`{"ok":true,"mode":%q,"profile":%q}`, mode, profile), "switch_mode:" + mode
+
+	case "configure_buttons":
+		if va.server.presets == nil {
+			return `{"ok":false,"error":"presets indisponiveis"}`, ""
+		}
+		presetID, _ := args["preset_id"].(string)
+		topKey, _ := args["top_key"].(string)
+		name, _ := args["name"].(string)
+		var extraKeys []string
+		if rawList, ok := args["extra_keys"].([]any); ok {
+			for _, item := range rawList {
+				if s, ok2 := item.(string); ok2 && strings.TrimSpace(s) != "" {
+					extraKeys = append(extraKeys, s)
+				}
+			}
+		}
+		preset, ok := va.server.presets.ConfigureCustom(presetID, topKey, extraKeys, name)
+		if !ok {
+			return `{"ok":false,"error":"nenhuma tecla valida informada"}`, ""
+		}
+		va.server.BroadcastJSON(va.server.presets.ActivePayload())
+		return fmt.Sprintf(`{"ok":true,"preset":%q,"top":%q}`, preset.Name, preset.TopBtn.Key), "configure_buttons:" + preset.ID
 
 	case "show_spelling_card":
 		word, _ := args["word"].(string)
@@ -909,6 +961,27 @@ func (va *VoiceAssistant) tryLocalCommand(transcript, norm string, speak bool) (
 		if strings.Contains(norm, p) {
 			va.server.BroadcastJSON(map[string]any{"type": "control_override", "mode": "gamepad", "profile": "console"})
 			return va.localReply(transcript, "Modo Console ativado!", "", []string{"switch_mode:gamepad"}, speak), true
+		}
+	}
+	// Dynamic Roblox button presets (local fast-path, instant)
+	if va.server.presets != nil {
+		for _, item := range []struct {
+			id      string
+			reply   string
+			phrases []string
+		}{
+			{"fight", "Ativei os botões de luta com J e L!", []string{"modo luta", "botoes de luta", "coloca j e l", "colocar j e l", "bota j e l"}},
+			{"powers", "Ativei os botões de poderes Z, X, C e V!", []string{"modo poderes", "modo poder", "modo blox fruits", "modo bloquis fruts", "botoes de poder"}},
+			{"items", "Ativei os botões de itens de 1 a 4!", []string{"modo itens", "botoes de itens", "coloca os numeros"}},
+			{"default", "Voltei os botões para o padrão!", []string{"botoes padrao", "controle padrao", "modo padrao"}},
+		} {
+			for _, p := range item.phrases {
+				if strings.Contains(norm, p) {
+					va.server.presets.SelectPreset(item.id)
+					va.server.BroadcastJSON(va.server.presets.ActivePayload())
+					return va.localReply(transcript, item.reply, "", []string{"configure_buttons:" + item.id}, speak), true
+				}
+			}
 		}
 	}
 	// Close game
