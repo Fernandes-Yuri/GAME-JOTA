@@ -284,8 +284,21 @@ func (w *WinInputInjector) IsRobloxForeground() bool {
 	if n == 0 {
 		return false
 	}
-	title := syscall.UTF16ToString(buf[:n])
-	return strings.Contains(strings.ToLower(title), "roblox")
+	title := strings.ToLower(strings.TrimSpace(syscall.UTF16ToString(buf[:n])))
+	if !strings.Contains(title, "roblox") {
+		return false
+	}
+	if exe, err := foregroundExe(); err == nil {
+		switch exe {
+		case "robloxplayerbeta.exe", "windows10universal.exe":
+			return true
+		case "applicationframehost.exe":
+			return title == "roblox"
+		default:
+			return false
+		}
+	}
+	return title == "roblox"
 }
 
 func (w *WinInputInjector) SendText(text string) int {

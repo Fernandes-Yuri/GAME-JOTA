@@ -10,7 +10,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="icon" type="image/png" href="/static/icon-192.png" />
   <title>GAME-JOTA Controle</title>
-  <link rel="stylesheet" href="/static/style.css?v=12" />
+  <link rel="stylesheet" href="/static/style.css?v=13" />
 </head>
 <body>
 <div id="appRoot" class="app-root" data-profile="poki">
@@ -69,13 +69,14 @@
     <section class="zone-right">
       <div class="camera-col">
         <div class="camera-tools">
+          <button id="camModeBtn" class="cam-tool-btn cam-mode active" type="button">🎥 Câm</button>
           <button class="cam-tool-btn" data-command="up" type="button">Zoom +</button>
           <button class="cam-tool-btn" data-command="down" type="button">Zoom −</button>
           <button id="gainBtn" class="cam-tool-btn cam-gain" type="button">1x</button>
         </div>
         <div id="cameraPad" class="camera-pad">
           <span class="pad-feedback hidden"></span>
-          <span id="cameraHint" class="zone-hint">ARRASTE · CÂMERA · 2× DIR · 3× ESQ</span>
+          <span id="cameraHint" class="zone-hint">ARRASTE · CÂMERA · 2× ESQ · 3× DIR</span>
         </div>
       </div>
 
@@ -133,6 +134,6 @@
   <div class="orb-ring"></div>
   <div class="orb-core"></div>
 </div>
-<script src="/static/controller.js?v=14"></script>
+<script src="/static/controller.js?v=15"></script>
 </body>
 </html>

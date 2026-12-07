@@ -335,13 +335,18 @@ test("Console v2 reconnects indefinitely and retains pairing", () => {
  assert.equal(e.storage.get("game_jota_active_token"),"token-teste");
  assert.equal(e.wsInstances.length,9);
 });
-test("context respects manual selection until a real window change", () => {
- const e=boot(); const context=(app,window,title="window")=>e.ws.onmessage({data:JSON.stringify({type:"context",app,window,title})});
- context("roblox",1);assert.equal(e.gameJota().getProfileId(),"wasd");
- e.gameJota().setProfile("poki");context("roblox",1,"changed title");assert.equal(e.gameJota().getProfileId(),"poki");
- context("emulator",2);assert.equal(e.gameJota().getProfileId(),"console");
- context("browser",3);assert.equal(e.elements.mouseView.classList.contains("hidden"),false);
- e.fireClick(e.elements.autoBtn);context("roblox",4);assert.equal(e.gameJota().getProfileId(),"console");
+test("context keeps Roblox controller by default and switches only when Auto is enabled", () => {
+ const e=boot(); const context=(app,window,title="window")=>e.wsInstances.at(-1).onmessage({data:JSON.stringify({type:"context",app,window,title})});
+ // Default (Auto OFF): desktop/browser windows do NOT yank user to Windows mouse mode
+ context("browser",1);assert.equal(e.elements.mouseView.classList.contains("hidden"),true);
+ assert.equal(e.gameJota().getProfileId(),"wasd");
+ // Enable Auto: now context switching respects manual selection until a real window change
+ e.fireClick(e.elements.autoBtn);e.wsInstances.at(-1).open();
+ context("roblox",2);assert.equal(e.gameJota().getProfileId(),"wasd");
+ e.gameJota().setProfile("poki");context("roblox",2,"changed title");assert.equal(e.gameJota().getProfileId(),"poki");
+ context("emulator",3);assert.equal(e.gameJota().getProfileId(),"console");
+ context("browser",4);assert.equal(e.elements.mouseView.classList.contains("hidden"),false);
+ e.fireClick(e.elements.autoBtn);context("roblox",5);assert.equal(e.gameJota().getProfileId(),"console");
 });
 test("camera releases immediately after final movement; attack uses mouse", () => {
  const e=boot();e.gameJota().setProfile("wasd");e.clearSent();
@@ -364,22 +369,22 @@ test("shutdown requires two taps within confirmation timeout",()=>{
  e.fireClick(btn);assert.deepEqual(e.requests,[{method:"POST",path:"/api/system",body:{action:"shutdown"}}]);
 });
 
-test("Roblox touchpad: 2 taps = right click, 3 taps = left click, no ghost camera_drag",()=>{
+test("Roblox touchpad: 2 taps = left click, 3 taps = right click, no ghost camera_drag",()=>{
  const e=boot();e.gameJota().setProfile("wasd");
  const tap=()=>{e.fireTouch(e.elements.cameraPad,"touchstart",[{x:10,y:10}]);e.fireTouch(e.elements.cameraPad,"touchend",[{x:10,y:10}]);};
  // 1 tap -> nothing
  e.clearSent();tap();e.flushTimers();
  assert.deepEqual(e.sent(),[]);
- // 2 taps -> right click (button 3), no camera_drag
+ // 2 taps -> left click (button 1), no camera_drag
  e.clearSent();tap();tap();e.flushTimers();e.flushTimers();
- assert.deepEqual(JSON.parse(JSON.stringify(e.sent())),[
-  {type:"mouse_btn",button:3,pressed:true},
-  {type:"mouse_btn",button:3,pressed:false},
- ]);
- // 3 taps -> left click (button 1) immediately, no camera_drag
- e.clearSent();tap();tap();tap();e.flushTimers();
  assert.deepEqual(JSON.parse(JSON.stringify(e.sent())),[
   {type:"mouse_btn",button:1,pressed:true},
   {type:"mouse_btn",button:1,pressed:false},
+ ]);
+ // 3 taps -> right click (button 3) immediately, no camera_drag
+ e.clearSent();tap();tap();tap();e.flushTimers();
+ assert.deepEqual(JSON.parse(JSON.stringify(e.sent())),[
+  {type:"mouse_btn",button:3,pressed:true},
+  {type:"mouse_btn",button:3,pressed:false},
  ]);
 });

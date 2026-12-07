@@ -52,7 +52,7 @@
       emoji: "🎮",
       layout: "diamond",
       stickHint: "W A S D",
-      cameraHint: "ARRASTE · CÂMERA · 2× DIR · 3× ESQ",
+      cameraHint: "ARRASTE · CÂMERA · 2× ESQ · 3× DIR",
       tapToClick: false,
       stick: { up: "w", down: "s", left: "a", right: "d" },
       buttons: {
@@ -1025,17 +1025,19 @@
   }
 
   // Pad de câmera (lado direito do gamepad):
-  // - Perfil Roblox 3D (wasd): arrasta = girar câmera 3D, 2 toques = botão direito, 3 toques = botão esquerdo
+  // - Perfil Roblox 3D (wasd): arrasta = girar câmera 3D (ou cursor livre se alternar 🖱️ Cur),
+  //   2 toques = botão esquerdo, 3 toques = botão direito
   // - Perfil Poki: cursor livre + duplo toque para clicar esquerdo
+  var robloxCameraDrag = safeGetItem("roblox_camera_drag") !== "false";
   bindTrackpad(cameraPad, {
     sensitivity: 1.6,
     tapButtons: function () {
       if (!currentProfile) return null;
-      if (currentProfile.id === "wasd") return { doubleBtn: 3, tripleBtn: 1 };
+      if (currentProfile.id === "wasd") return { doubleBtn: 1, tripleBtn: 3 };
       if (currentProfile.tapToClick) return { doubleBtn: 1, tripleBtn: 0 };
       return null;
     },
-    rightDrag: function () { return !!(currentProfile && currentProfile.id === "wasd"); },
+    rightDrag: function () { return !!(currentProfile && currentProfile.id === "wasd" && robloxCameraDrag); },
     twoFingerRight: false
   });
 
@@ -1154,7 +1156,8 @@
   // -------------------------------------------------------------------
   // Boot: perfil salvo -> bindings -> conexão WS
   // -------------------------------------------------------------------
-  var autoEnabled = safeGetItem("console_auto") !== "false";
+  // Preferência fixa no controle do Roblox: troca automática só ativa se o usuário ligar 🤖 Auto
+  var autoEnabled = safeGetItem("console_auto") === "true";
   var cameraGain = Number(safeGetItem("console_sensitivity")) || 1;
   if ([1,1.5,2].indexOf(cameraGain) < 0) cameraGain = 1;
   var lastWindow = null;
@@ -1188,6 +1191,25 @@
     cameraGain = cameraGain === 1 ? 1.5 : cameraGain === 1.5 ? 2 : 1;
     safeSetItem("console_sensitivity", String(cameraGain)); gainBtn.textContent = cameraGain + "x";
   });
+  var camModeBtn = document.getElementById("camModeBtn");
+  function renderCamModeBtn() {
+    if (!camModeBtn) return;
+    camModeBtn.textContent = robloxCameraDrag ? "🎥 Câm" : "🖱️ Cur";
+    camModeBtn.classList.toggle("active", robloxCameraDrag);
+    if (cameraHint && currentProfile && currentProfile.id === "wasd") {
+      cameraHint.textContent = robloxCameraDrag
+        ? "ARRASTE · CÂMERA · 2× ESQ · 3× DIR"
+        : "ARRASTE · CURSOR · 2× ESQ · 3× DIR";
+    }
+  }
+  if (camModeBtn) {
+    renderCamModeBtn();
+    camModeBtn.addEventListener("click", function () {
+      robloxCameraDrag = !robloxCameraDrag;
+      safeSetItem("roblox_camera_drag", String(robloxCameraDrag));
+      renderCamModeBtn();
+    });
+  }
   function api(path, body, callback) {
     var xhr = new XMLHttpRequest();
     xhr.open(body ? "POST" : "GET", path, true);
