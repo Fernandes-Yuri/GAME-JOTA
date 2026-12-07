@@ -107,8 +107,16 @@ func (s *ControllerServer) BroadcastJSON(v any) {
 }
 
 func (s *ControllerServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+	if strings.HasSuffix(r.URL.Path, ".png") {
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+	} else {
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+	}
 	switch r.URL.Path {
+	case "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png":
+		r.URL.Path = "/apple-touch-icon.png"
+		s.staticHandler.ServeHTTP(w, r)
+		return
 	case "/ca.crt":
 		if len(s.caCertPEM) == 0 {
 			http.Error(w, "CA certificate not available", http.StatusNotFound)
@@ -148,7 +156,6 @@ func (s *ControllerServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			r.URL.Path = "/"
 		}
 	}
-	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 	if strings.HasPrefix(r.URL.Path, "/static/") {
 		http.StripPrefix("/static/", s.staticHandler).ServeHTTP(w, r)
 		return
