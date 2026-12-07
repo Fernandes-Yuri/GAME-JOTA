@@ -1281,12 +1281,14 @@
     }
   }
   if (spellingCloseBtn) {
-    spellingCloseBtn.addEventListener("click", function (e) {
+    function closeSpellingNow(e) {
       if (e && e.preventDefault) e.preventDefault();
       if (e && e.stopPropagation) e.stopPropagation();
       renderSpellingCard(false, "");
       send({ type: "close_spelling_card" });
-    });
+    }
+    spellingCloseBtn.addEventListener("touchend", closeSpellingNow, { passive: false });
+    spellingCloseBtn.addEventListener("click", closeSpellingNow);
   }
 
   // Teclado rápido do iPhone direto no controle do Roblox (para digitar buscas/chat)
