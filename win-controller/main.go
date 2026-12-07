@@ -67,6 +67,7 @@ type ControllerServer struct {
 	robloxRightDrag bool
 	startedAt       time.Time
 	staticHandler   http.Handler
+	indexHTML       []byte
 	voice           *VoiceAssistant
 	caCertPEM       []byte
 
@@ -82,12 +83,24 @@ func NewControllerServer(injector InputInjector, token string, robloxRightDrag b
 	if err != nil {
 		log.Fatalf("failed to load embedded pwa: %v", err)
 	}
+	indexHTML, _ := fs.ReadFile(sub, "index.html")
+	if iconBytes, err := fs.ReadFile(sub, "apple-touch-icon.png"); err == nil && len(iconBytes) > 0 {
+		b64 := base64.StdEncoding.EncodeToString(iconBytes)
+		replaced := strings.Replace(
+			string(indexHTML),
+			`href="/apple-touch-icon.png"`,
+			`href="data:image/png;base64,`+b64+`"`,
+			1,
+		)
+		indexHTML = []byte(replaced)
+	}
 	s := &ControllerServer{
 		injector:        injector,
 		token:           token,
 		robloxRightDrag: robloxRightDrag,
 		startedAt:       time.Now(),
 		staticHandler:   http.FileServer(http.FS(sub)),
+		indexHTML:       indexHTML,
 		wsClients:       make(map[*wsClient]struct{}),
 	}
 	s.voice = NewVoiceAssistant(VoiceConfig{VoiceName: defaultEdgeVoice, HTTPSPort: 8788}, s)
@@ -150,6 +163,11 @@ func (s *ControllerServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/", "/index.html", "/controller":
 		if r.URL.Query().Get("token") == "" && s.token != "" {
 			http.Redirect(w, r, "/?token="+url.QueryEscape(s.token), http.StatusFound)
+			return
+		}
+		if len(s.indexHTML) > 0 {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write(s.indexHTML)
 			return
 		}
 		if r.URL.Path == "/controller" {
