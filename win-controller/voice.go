@@ -256,7 +256,15 @@ func voiceToolDefinitions() []map[string]any {
 						},
 						"top_key": map[string]any{
 							"type":        "string",
-							"description": "Tecla principal do topo do diamante (ex.: q, j, f, r, 1).",
+							"description": "Tecla do botão de cima do diamante (ex.: q, j, z, 1).",
+						},
+						"left_key": map[string]any{
+							"type":        "string",
+							"description": "Tecla do botão esquerdo do diamante (ex.: l, x, shift, 2).",
+						},
+						"right_key": map[string]any{
+							"type":        "string",
+							"description": "Tecla do botão direito do diamante (ex.: k, c, e, 3).",
 						},
 						"extra_keys": map[string]any{
 							"type":        "array",
@@ -515,6 +523,8 @@ func (va *VoiceAssistant) executeTool(tc toolCall) (string, string) {
 		}
 		presetID, _ := args["preset_id"].(string)
 		topKey, _ := args["top_key"].(string)
+		leftKey, _ := args["left_key"].(string)
+		rightKey, _ := args["right_key"].(string)
 		name, _ := args["name"].(string)
 		var extraKeys []string
 		if rawList, ok := args["extra_keys"].([]any); ok {
@@ -524,12 +534,12 @@ func (va *VoiceAssistant) executeTool(tc toolCall) (string, string) {
 				}
 			}
 		}
-		preset, ok := va.server.presets.ConfigureCustom(presetID, topKey, extraKeys, name)
+		preset, ok := va.server.presets.ConfigureCustom(presetID, topKey, leftKey, rightKey, extraKeys, name)
 		if !ok {
 			return `{"ok":false,"error":"nenhuma tecla valida informada"}`, ""
 		}
 		va.server.BroadcastJSON(va.server.presets.ActivePayload())
-		return fmt.Sprintf(`{"ok":true,"preset":%q,"top":%q}`, preset.Name, preset.TopBtn.Key), "configure_buttons:" + preset.ID
+		return fmt.Sprintf(`{"ok":true,"preset":%q,"top":%q,"left":%q,"right":%q}`, preset.Name, preset.TopBtn.Key, preset.LeftBtn.Key, preset.RightBtn.Key), "configure_buttons:" + preset.ID
 
 	case "show_spelling_card":
 		word, _ := args["word"].(string)

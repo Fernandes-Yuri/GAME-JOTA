@@ -1281,12 +1281,28 @@
     if (!preset) return;
     releaseAllKeys();
     var wasd = findProfile("wasd");
-    if (wasd && preset.top_btn && preset.top_btn.key) {
-      wasd.buttons.top = {
-        key: preset.top_btn.key,
-        label: preset.top_btn.label || String(preset.top_btn.key).toUpperCase(),
-        sub: preset.top_btn.sub || String(preset.top_btn.key).toUpperCase()
-      };
+    if (wasd) {
+      if (preset.top_btn && preset.top_btn.key) {
+        wasd.buttons.top = {
+          key: preset.top_btn.key,
+          label: preset.top_btn.label || String(preset.top_btn.key).toUpperCase(),
+          sub: preset.top_btn.sub || String(preset.top_btn.key).toUpperCase()
+        };
+      }
+      if (preset.left_btn && preset.left_btn.key) {
+        wasd.buttons.left = {
+          key: preset.left_btn.key,
+          label: preset.left_btn.label || String(preset.left_btn.key).toUpperCase(),
+          sub: preset.left_btn.sub || String(preset.left_btn.key).toUpperCase()
+        };
+      }
+      if (preset.right_btn && preset.right_btn.key) {
+        wasd.buttons.right = {
+          key: preset.right_btn.key,
+          label: preset.right_btn.label || String(preset.right_btn.key).toUpperCase(),
+          sub: preset.right_btn.sub || String(preset.right_btn.key).toUpperCase()
+        };
+      }
       if (currentProfile && currentProfile.id === "wasd") {
         renderProfile();
       }

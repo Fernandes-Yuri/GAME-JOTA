@@ -17,10 +17,12 @@ type DynamicButton struct {
 }
 
 type ButtonPreset struct {
-	ID     string          `json:"id"`
-	Name   string          `json:"name"`
-	TopBtn DynamicButton   `json:"top_btn"`
-	Extras []DynamicButton `json:"extras"`
+	ID       string          `json:"id"`
+	Name     string          `json:"name"`
+	TopBtn   DynamicButton   `json:"top_btn"`
+	LeftBtn  DynamicButton   `json:"left_btn"`
+	RightBtn DynamicButton   `json:"right_btn"`
+	Extras   []DynamicButton `json:"extras"`
 }
 
 type presetDiskState struct {
@@ -30,9 +32,11 @@ type presetDiskState struct {
 
 var builtinPresets = map[string]ButtonPreset{
 	"default": {
-		ID:     "default",
-		Name:   "Padrão",
-		TopBtn: DynamicButton{Key: "q", Label: "DASH", Sub: "Q"},
+		ID:       "default",
+		Name:     "Padrão",
+		TopBtn:   DynamicButton{Key: "q", Label: "DASH", Sub: "Q"},
+		LeftBtn:  DynamicButton{Key: "Shift_L", Label: "CORRER", Sub: "SHIFT"},
+		RightBtn: DynamicButton{Key: "e", Label: "AÇÃO", Sub: "E"},
 		Extras: []DynamicButton{
 			{Key: "f", Label: "F", Sub: "F"},
 			{Key: "r", Label: "R", Sub: "R"},
@@ -41,36 +45,42 @@ var builtinPresets = map[string]ButtonPreset{
 		},
 	},
 	"fight": {
-		ID:     "fight",
-		Name:   "Luta",
-		TopBtn: DynamicButton{Key: "j", Label: "J", Sub: "GOLPE"},
+		ID:       "fight",
+		Name:     "Luta",
+		TopBtn:   DynamicButton{Key: "j", Label: "GOLPE", Sub: "J"},
+		LeftBtn:  DynamicButton{Key: "l", Label: "ESP", Sub: "L"},
+		RightBtn: DynamicButton{Key: "k", Label: "CHUTE", Sub: "K"},
 		Extras: []DynamicButton{
-			{Key: "l", Label: "L", Sub: "ESP"},
-			{Key: "k", Label: "K", Sub: "K"},
 			{Key: "q", Label: "Q", Sub: "DASH"},
 			{Key: "f", Label: "F", Sub: "DEF"},
+			{Key: "Shift_L", Label: "SHIFT", Sub: "CORRER"},
+			{Key: "e", Label: "E", Sub: "AÇÃO"},
 		},
 	},
 	"powers": {
-		ID:     "powers",
-		Name:   "Poderes",
-		TopBtn: DynamicButton{Key: "f", Label: "PODER", Sub: "F"},
+		ID:       "powers",
+		Name:     "Poderes",
+		TopBtn:   DynamicButton{Key: "z", Label: "PODER", Sub: "Z"},
+		LeftBtn:  DynamicButton{Key: "x", Label: "PODER", Sub: "X"},
+		RightBtn: DynamicButton{Key: "c", Label: "PODER", Sub: "C"},
 		Extras: []DynamicButton{
-			{Key: "z", Label: "Z", Sub: "Z"},
-			{Key: "x", Label: "X", Sub: "X"},
-			{Key: "c", Label: "C", Sub: "C"},
-			{Key: "v", Label: "V", Sub: "V"},
+			{Key: "v", Label: "V", Sub: "PODER"},
+			{Key: "f", Label: "F", Sub: "VOAR"},
+			{Key: "q", Label: "Q", Sub: "DASH"},
+			{Key: "1", Label: "1", Sub: "ITEM"},
 		},
 	},
 	"items": {
-		ID:     "items",
-		Name:   "Itens",
-		TopBtn: DynamicButton{Key: "q", Label: "DASH", Sub: "Q"},
+		ID:       "items",
+		Name:     "Itens",
+		TopBtn:   DynamicButton{Key: "1", Label: "ITEM 1", Sub: "1"},
+		LeftBtn:  DynamicButton{Key: "2", Label: "ITEM 2", Sub: "2"},
+		RightBtn: DynamicButton{Key: "3", Label: "ITEM 3", Sub: "3"},
 		Extras: []DynamicButton{
-			{Key: "1", Label: "1", Sub: "1"},
-			{Key: "2", Label: "2", Sub: "2"},
-			{Key: "3", Label: "3", Sub: "3"},
-			{Key: "4", Label: "4", Sub: "4"},
+			{Key: "4", Label: "4", Sub: "ITEM"},
+			{Key: "q", Label: "Q", Sub: "DASH"},
+			{Key: "f", Label: "F", Sub: "F"},
+			{Key: "e", Label: "E", Sub: "AÇÃO"},
 		},
 	},
 }
@@ -203,6 +213,12 @@ func (s *RobloxPresetStore) loadLocked() {
 		return
 	}
 	if disk.Active.ID != "" && disk.Active.TopBtn.Key != "" {
+		if disk.Active.LeftBtn.Key == "" {
+			disk.Active.LeftBtn = builtinPresets["default"].LeftBtn
+		}
+		if disk.Active.RightBtn.Key == "" {
+			disk.Active.RightBtn = builtinPresets["default"].RightBtn
+		}
 		s.active = disk.Active
 	}
 	if disk.ByPlaceID != nil {
@@ -268,7 +284,7 @@ func (s *RobloxPresetStore) CyclePreset() ButtonPreset {
 	return next
 }
 
-func (s *RobloxPresetStore) ConfigureCustom(presetID, topKey string, extraKeys []string, name string) (ButtonPreset, bool) {
+func (s *RobloxPresetStore) ConfigureCustom(presetID, topKey, leftKey, rightKey string, extraKeys []string, name string) (ButtonPreset, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -286,6 +302,18 @@ func (s *RobloxPresetStore) ConfigureCustom(presetID, topKey string, extraKeys [
 			changed = true
 		}
 	}
+	if leftKey != "" {
+		if btn, ok := makeDynamicButton(leftKey, ""); ok {
+			base.LeftBtn = btn
+			changed = true
+		}
+	}
+	if rightKey != "" {
+		if btn, ok := makeDynamicButton(rightKey, ""); ok {
+			base.RightBtn = btn
+			changed = true
+		}
+	}
 	if len(extraKeys) > 0 {
 		extras := make([]DynamicButton, 0, 4)
 		seen := make(map[string]bool)
@@ -299,12 +327,11 @@ func (s *RobloxPresetStore) ConfigureCustom(presetID, topKey string, extraKeys [
 			}
 		}
 		if len(extras) > 0 {
-			// Fill remaining slots from previous extras so bar always has 4 tidy buttons
 			for _, old := range base.Extras {
 				if len(extras) >= 4 {
 					break
 				}
-				if !seen[old.Key] && old.Key != base.TopBtn.Key {
+				if !seen[old.Key] && old.Key != base.TopBtn.Key && old.Key != base.LeftBtn.Key && old.Key != base.RightBtn.Key {
 					seen[old.Key] = true
 					extras = append(extras, old)
 				}
@@ -319,7 +346,7 @@ func (s *RobloxPresetStore) ConfigureCustom(presetID, topKey string, extraKeys [
 	if strings.TrimSpace(name) != "" {
 		base.Name = strings.TrimSpace(name)
 		base.ID = "custom"
-	} else if topKey != "" || len(extraKeys) > 0 {
+	} else if topKey != "" || leftKey != "" || rightKey != "" || len(extraKeys) > 0 {
 		base.ID = "custom"
 		if base.Name == "" || base.Name == "Padrão" {
 			base.Name = "Custom"
