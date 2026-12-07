@@ -10,7 +10,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png?v=3" />
   <link rel="icon" type="image/png" href="/static/icon-192.png?v=3" />
   <title>GAME-JOTA Controle</title>
-  <link rel="stylesheet" href="/static/style.css?v=7" />
+  <link rel="stylesheet" href="/static/style.css?v=8" />
 </head>
 <body>
 <div id="appRoot" class="app-root" data-profile="poki">
@@ -27,7 +27,6 @@
         <button id="profileCycleBtn" class="hud-btn profile-cycle" type="button">🎮 Roblox 3D ⇄</button>
         <button id="gamesBtn" class="hud-btn" type="button">🏠 Jogos</button>
         <button id="autoBtn" class="hud-btn" type="button">🤖 Auto</button>
-        <button id="voiceBtn" class="hud-btn voice-btn" type="button" title="Segure para falar com a Francisca">🎤</button>
         <button class="hud-btn" data-command="fullscreen" type="button">⛶</button>
         <button id="modeToggle" class="hud-btn active" type="button">🎮 Controle</button>
       </div>
@@ -123,8 +122,12 @@
     </div>
   </main>
 <main id="gamesView" class="games-view hidden"><div id="appCards" class="app-cards"></div><div class="system-bar"><button data-system="close_app">Fechar Jogo</button><button data-system="shutdown">Desligar PC</button><button data-system="reboot">Reiniciar PC</button></div><p id="launchStatus" role="status"></p></main>
+  <div id="voiceOrb" class="voice-orb" role="button" aria-label="Assistente Francisca">
+    <div class="orb-ring"></div>
+    <div class="orb-core"></div>
+  </div>
   <div id="voiceToast" class="voice-toast hidden" role="status"></div>
 </div>
-<script src="/static/controller.js?v=7"></script>
+<script src="/static/controller.js?v=8"></script>
 </body>
 </html>

@@ -569,18 +569,99 @@ html, body {
 .zone-right {position:relative;}
 .sofa-bar {width:100%;}
 
-/* Assistente de Voz Push-to-Talk (FranciscaNeural) */
-.voice-btn { background: #1e2d5a; border-color: #60a5fa; min-width: 34px; }
-.voice-btn.recording { background: #dc2626 !important; border-color: #fca5a5 !important; box-shadow: 0 0 12px rgba(220, 38, 38, 0.85); }
-.voice-btn.thinking { background: #4f46e5 !important; border-color: #a5b4fc !important; }
+/* Orb Flutuante Arrastável — Assistente Francisca (Streaming Hands-Free) */
+.voice-orb {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 45;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: grab;
+  background: radial-gradient(circle at 32% 30%, rgba(96, 165, 250, 0.45), rgba(15, 23, 42, 0.82) 72%);
+  border: 1.5px solid rgba(96, 165, 250, 0.55);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45), 0 0 12px rgba(59, 130, 246, 0.25);
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+.voice-orb .orb-ring {
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  pointer-events: none;
+}
+.voice-orb .orb-core {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #e0f2fe, #38bdf8 55%, #1d4ed8 100%);
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.7);
+  transition: transform 0.08s linear, background 0.2s ease;
+  pointer-events: none;
+}
+.voice-orb.listening {
+  border-color: #38bdf8;
+  box-shadow: 0 0 18px rgba(56, 189, 248, 0.75), inset 0 0 14px rgba(56, 189, 248, 0.35);
+}
+.voice-orb.listening .orb-ring {
+  border-color: rgba(56, 189, 248, 0.65);
+  animation: orbPulse 1.8s ease-in-out infinite;
+}
+.voice-orb.hearing {
+  border-color: #34d399;
+  box-shadow: 0 0 24px rgba(52, 211, 153, 0.9), inset 0 0 16px rgba(16, 185, 129, 0.5);
+}
+.voice-orb.hearing .orb-core {
+  background: radial-gradient(circle at 35% 35%, #ecfdf5, #34d399 55%, #059669 100%);
+  box-shadow: 0 0 14px rgba(52, 211, 153, 0.95);
+}
+.voice-orb.thinking {
+  border-color: #a78bfa;
+  box-shadow: 0 0 22px rgba(139, 92, 246, 0.85);
+}
+.voice-orb.thinking .orb-ring {
+  border-top-color: #c4b5fd;
+  border-right-color: #818cf8;
+  animation: orbSpin 0.85s linear infinite;
+}
+.voice-orb.thinking .orb-core {
+  background: radial-gradient(circle at 35% 35%, #f5f3ff, #a78bfa 55%, #4f46e5 100%);
+}
+.voice-orb.speaking {
+  border-color: #f472b6;
+  box-shadow: 0 0 24px rgba(244, 114, 182, 0.85);
+}
+.voice-orb.speaking .orb-core {
+  background: radial-gradient(circle at 35% 35%, #fdf2f8, #f472b6 55%, #db2777 100%);
+  animation: orbSpeak 0.6s ease-in-out infinite alternate;
+}
+@keyframes orbPulse {
+  0%, 100% { transform: scale(1); opacity: 0.7; }
+  50% { transform: scale(1.16); opacity: 0.2; }
+}
+@keyframes orbSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes orbSpeak {
+  from { transform: scale(0.92); }
+  to { transform: scale(1.18); }
+}
 .voice-toast {
   position: fixed;
   left: 50%;
-  bottom: 10px;
+  bottom: 12px;
   transform: translateX(-50%);
-  max-width: 88vw;
+  max-width: 82vw;
   background: rgba(9, 14, 29, 0.92);
-  border: 1px solid #60a5fa;
+  border: 1px solid #38bdf8;
   color: #f8fafc;
   padding: 8px 14px;
   border-radius: 12px;

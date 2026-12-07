@@ -111,6 +111,7 @@ type VoiceResult struct {
 	Actions    []string `json:"actions"`
 	Provider   string   `json:"provider"`
 	TTS        string   `json:"tts"`
+	DurationMs int      `json:"duration_ms"`
 }
 
 type VoiceAssistant struct {
@@ -298,6 +299,7 @@ func (va *VoiceAssistant) groqTranscribe(audio []byte, filename string) (string,
 	}
 	req.Header.Set("Authorization", "Bearer "+va.cfg.GroqAPIKey)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("User-Agent", "Mozilla/5.0")
 
 	resp, err := va.client.Do(req)
 	if err != nil {
@@ -336,6 +338,7 @@ func (va *VoiceAssistant) callOpenAICompat(endpoint, apiKey, model string, messa
 	}
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "Mozilla/5.0")
 
 	resp, err := va.client.Do(req)
 	if err != nil {
@@ -475,26 +478,42 @@ func (va *VoiceAssistant) executeTool(tc toolCall) (string, string) {
 	return `{"ok":false,"error":"ferramenta desconhecida"}`, ""
 }
 
-func (va *VoiceAssistant) speakAsync(text string) string {
+func (va *VoiceAssistant) speakAsync(text string) (string, int) {
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return "none"
+		return "none", 0
 	}
 	mp3, err := va.ttsSynthFn(text, va.cfg.VoiceName)
 	if err == nil && len(mp3) > 0 {
+		// Edge TTS output is 48 kbps CBR (~6000 bytes/sec)
+		durMs := (len(mp3) * 1000) / 6000
+		if durMs < 900 {
+			durMs = 900
+		}
+		if durMs > 15000 {
+			durMs = 15000
+		}
 		go func(data []byte) {
 			if playErr := va.playMP3Fn(data); playErr != nil {
 				log.Printf("TV MP3 playback failed, using SAPI fallback: %v", playErr)
 				_ = va.sapiFn(text)
 			}
 		}(mp3)
-		return "edge"
+		return "edge", durMs
 	}
 	log.Printf("Edge TTS failed (%v), using Windows SAPI fallback", err)
 	go func(t string) {
 		_ = va.sapiFn(t)
 	}(text)
-	return "sapi"
+	// Rough estimate for SAPI (~75ms per char)
+	durMs := len(text) * 75
+	if durMs < 1200 {
+		durMs = 1200
+	}
+	if durMs > 12000 {
+		durMs = 12000
+	}
+	return "sapi", durMs
 }
 
 func (va *VoiceAssistant) ProcessText(userText string, speak bool) (VoiceResult, error) {
@@ -567,8 +586,9 @@ func (va *VoiceAssistant) ProcessText(userText string, speak bool) (VoiceResult,
 	va.mu.Unlock()
 
 	ttsEngine := "muted"
+	durMs := 0
 	if speak {
-		ttsEngine = va.speakAsync(reply)
+		ttsEngine, durMs = va.speakAsync(reply)
 	}
 	return VoiceResult{
 		Transcript: userText,
@@ -576,6 +596,7 @@ func (va *VoiceAssistant) ProcessText(userText string, speak bool) (VoiceResult,
 		Actions:    actions,
 		Provider:   provider,
 		TTS:        ttsEngine,
+		DurationMs: durMs,
 	}, nil
 }
 

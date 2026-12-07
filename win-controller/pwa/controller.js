@@ -1133,16 +1133,42 @@
     });
   })(systems[si]);
   // -------------------------------------------------------------------
-  // Assistente de Voz Push-to-Talk (FranciscaNeural na TV)
+  // Orb Flutuante Arrastável — Conversa Contínua em Streaming (iOS 15)
+  // Usa Web Audio API (PCM 16kHz WAV + VAD) em vez de MediaRecorder
+  // para 100% de compatibilidade com Safari iOS 15 no iPhone 6s.
   // -------------------------------------------------------------------
-  var voiceBtn = document.getElementById("voiceBtn");
+  var voiceOrb = document.getElementById("voiceOrb");
+  var orbCore = voiceOrb ? voiceOrb.querySelector(".orb-core") : null;
   var voiceToast = document.getElementById("voiceToast");
   var voiceToastTimer = null;
-  var mediaRecorder = null;
-  var mediaStream = null;
-  var voiceChunks = [];
-  var voiceRecording = false;
-  var voiceBusy = false;
+
+  var voiceStreamActive = false;
+  var voicePaused = false;
+  var voiceResumeTimer = null;
+  var audioCtx = null;
+  var audioStream = null;
+  var audioSource = null;
+  var audioProcessor = null;
+  var audioZeroGain = null;
+
+  var vadPreRoll = [];
+  var vadChunks = [];
+  var vadSpeaking = false;
+  var vadSpeechStart = 0;
+  var vadLastVoice = 0;
+  var VAD_THRESHOLD = 0.020;
+  var VAD_SILENCE_MS = 1050;
+  var VAD_MIN_SPEECH_MS = 320;
+  var VAD_MAX_SPEECH_MS = 10000;
+
+  function setOrbState(state) {
+    if (!voiceOrb) return;
+    voiceOrb.classList.remove("listening", "hearing", "thinking", "speaking");
+    if (state && state !== "idle") voiceOrb.classList.add(state);
+    if (orbCore && state !== "listening" && state !== "hearing") {
+      orbCore.style.transform = "";
+    }
+  }
 
   function showVoiceToast(text, durationMs) {
     if (!voiceToast) return;
@@ -1156,149 +1182,368 @@
     }
   }
 
+  function encodeWav16k(chunks, srcRate) {
+    var totalLen = 0;
+    for (var i = 0; i < chunks.length; i++) totalLen += chunks[i].length;
+    var merged = new Float32Array(totalLen);
+    var offset = 0;
+    for (var j = 0; j < chunks.length; j++) {
+      merged.set(chunks[j], offset);
+      offset += chunks[j].length;
+    }
+    var targetRate = 16000;
+    var ratio = srcRate / targetRate;
+    var outLen = Math.max(1, Math.floor(totalLen / ratio));
+    var buffer = new ArrayBuffer(44 + outLen * 2);
+    var view = new DataView(buffer);
+
+    function writeStr(pos, s) {
+      for (var k = 0; k < s.length; k++) view.setUint8(pos + k, s.charCodeAt(k));
+    }
+    writeStr(0, "RIFF");
+    view.setUint32(4, 36 + outLen * 2, true);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true); // PCM
+    view.setUint16(22, 1, true); // mono
+    view.setUint32(24, targetRate, true);
+    view.setUint32(28, targetRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, "data");
+    view.setUint32(40, outLen * 2, true);
+
+    var idx = 44;
+    for (var n = 0; n < outLen; n++) {
+      var start = Math.floor(n * ratio);
+      var end = Math.min(totalLen, Math.floor((n + 1) * ratio));
+      var sum = 0;
+      var cnt = 0;
+      for (var m = start; m < end; m++) {
+        sum += merged[m];
+        cnt++;
+      }
+      var sample = cnt > 0 ? (sum / cnt) : merged[start];
+      if (sample > 1) sample = 1;
+      if (sample < -1) sample = -1;
+      view.setInt16(idx, sample < 0 ? sample * 0x8000 : sample * 0x7FFF, true);
+      idx += 2;
+    }
+    return new Blob([buffer], { type: "audio/wav" });
+  }
+
+  function resumeListeningAfter(ms) {
+    clearTimeout(voiceResumeTimer);
+    voiceResumeTimer = setTimeout(function () {
+      if (!voiceStreamActive) return;
+      voicePaused = false;
+      vadPreRoll = [];
+      vadChunks = [];
+      vadSpeaking = false;
+      setOrbState("listening");
+    }, ms);
+  }
+
   function sendVoiceText(text) {
-    if (!text || voiceBusy) return;
-    voiceBusy = true;
-    if (voiceBtn) voiceBtn.classList.add("thinking");
-    showVoiceToast("🤖 Francisca pensando...", 15000);
+    if (!text) return;
+    voicePaused = true;
+    setOrbState("thinking");
+    showVoiceToast("Francisca pensando...", 15000);
     var xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/voice/text", true);
     xhr.setRequestHeader("Authorization", "Bearer " + token);
     xhr.setRequestHeader("Content-Type", "application/json");
     xhr.timeout = 25000;
     xhr.onload = function () {
-      voiceBusy = false;
-      if (voiceBtn) voiceBtn.classList.remove("thinking");
       if (xhr.status >= 200 && xhr.status < 300) {
         try {
           var res = JSON.parse(xhr.responseText);
-          showVoiceToast("🗣️ " + (res.reply || "Pronto!"), 4500);
-        } catch (e) {
-          showVoiceToast("🗣️ Pronto!", 3000);
-        }
-      } else {
-        showVoiceToast("Erro na voz: " + (xhr.responseText || xhr.status), 4000);
+          setOrbState("speaking");
+          showVoiceToast(res.reply || "Pronto!", 4500);
+          var waitMs = (res.duration_ms || 1500) + 450;
+          if (voiceStreamActive) resumeListeningAfter(waitMs);
+          else setTimeout(function () { setOrbState("idle"); voicePaused = false; }, waitMs);
+          return;
+        } catch (e) {}
       }
+      voicePaused = false;
+      setOrbState(voiceStreamActive ? "listening" : "idle");
+      showVoiceToast("Erro na voz: " + (xhr.responseText || xhr.status), 4000);
     };
     xhr.onerror = xhr.ontimeout = function () {
-      voiceBusy = false;
-      if (voiceBtn) voiceBtn.classList.remove("thinking");
-      showVoiceToast("Sem resposta do assistente no PC.", 3500);
+      voicePaused = false;
+      setOrbState(voiceStreamActive ? "listening" : "idle");
+      showVoiceToast("Sem resposta da Francisca no PC.", 3500);
     };
     xhr.send(JSON.stringify({ text: text, speak: true }));
   }
 
-  function sendVoiceAudio(blob, mimeType) {
-    if (!blob || !blob.size || voiceBusy) return;
-    voiceBusy = true;
-    if (voiceBtn) voiceBtn.classList.add("thinking");
-    showVoiceToast("🤖 Francisca ouvindo e pensando...", 20000);
+  function sendVoiceWav(blob) {
+    if (!blob || !blob.size) {
+      resumeListeningAfter(200);
+      return;
+    }
+    voicePaused = true;
+    setOrbState("thinking");
+    showVoiceToast("Francisca pensando...", 20000);
     var xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/voice", true);
     xhr.setRequestHeader("Authorization", "Bearer " + token);
-    xhr.setRequestHeader("Content-Type", mimeType || "audio/mp4");
+    xhr.setRequestHeader("Content-Type", "audio/wav");
     xhr.timeout = 30000;
     xhr.onload = function () {
-      voiceBusy = false;
-      if (voiceBtn) voiceBtn.classList.remove("thinking");
       if (xhr.status >= 200 && xhr.status < 300) {
         try {
           var res = JSON.parse(xhr.responseText);
-          var prefix = res.transcript ? ("\"" + res.transcript + "\" → ") : "";
-          showVoiceToast("🗣️ " + prefix + (res.reply || "Pronto!"), 5000);
-        } catch (e) {
-          showVoiceToast("🗣️ Pronto!", 3000);
-        }
-      } else {
-        showVoiceToast("Erro na voz: " + (xhr.responseText || xhr.status), 4000);
+          if (!res.transcript) {
+            resumeListeningAfter(250);
+            return;
+          }
+          setOrbState("speaking");
+          showVoiceToast("\"" + res.transcript + "\" → " + (res.reply || "Pronto!"), 5000);
+          resumeListeningAfter((res.duration_ms || 1600) + 450);
+          return;
+        } catch (e) {}
       }
+      showVoiceToast("Erro na voz: " + (xhr.responseText || xhr.status), 3500);
+      resumeListeningAfter(800);
     };
     xhr.onerror = xhr.ontimeout = function () {
-      voiceBusy = false;
-      if (voiceBtn) voiceBtn.classList.remove("thinking");
-      showVoiceToast("Falha ao enviar áudio para o PC.", 3500);
+      showVoiceToast("Falha ao enviar áudio.", 3000);
+      resumeListeningAfter(1000);
     };
     xhr.send(blob);
   }
 
-  function pickVoiceMime() {
-    if (!window.MediaRecorder || !window.MediaRecorder.isTypeSupported) return "";
-    var candidates = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm"];
-    for (var i = 0; i < candidates.length; i++) {
-      if (window.MediaRecorder.isTypeSupported(candidates[i])) return candidates[i];
-    }
-    return "";
+  function stopVoiceStream(silent) {
+    voiceStreamActive = false;
+    voicePaused = false;
+    vadSpeaking = false;
+    vadPreRoll = [];
+    vadChunks = [];
+    clearTimeout(voiceResumeTimer);
+    try { if (audioProcessor) audioProcessor.disconnect(); } catch (e) {}
+    try { if (audioSource) audioSource.disconnect(); } catch (e) {}
+    try { if (audioZeroGain) audioZeroGain.disconnect(); } catch (e) {}
+    try {
+      if (audioStream) audioStream.getTracks().forEach(function (t) { t.stop(); });
+    } catch (e) {}
+    try { if (audioCtx && audioCtx.close) audioCtx.close(); } catch (e) {}
+    audioProcessor = null;
+    audioSource = null;
+    audioZeroGain = null;
+    audioStream = null;
+    audioCtx = null;
+    setOrbState("idle");
+    if (!silent) showVoiceToast("Francisca em espera", 1800);
   }
 
-  function startPushToTalk(e) {
-    if (e && e.preventDefault) e.preventDefault();
-    if (voiceRecording || voiceBusy) return;
-    var canMic = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
+  function startVoiceStream() {
+    var AudioCtx = window.AudioContext || window.webkitAudioContext;
+    var canMic = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && AudioCtx);
     if (!canMic) {
       var typed = window.prompt(
-        "Fale pelo microfone do teclado ou digite para a Francisca (para segurar 🎤 direto, abra https://" + window.location.hostname + ":8788/):"
+        "Fale pelo microfone do teclado ou digite para a Francisca (para conversa contínua no Orb, abra https://" + window.location.hostname + ":8788/):"
       );
       if (typed && typed.replace(/\s+/g, "")) sendVoiceText(typed);
       return;
     }
-    voiceRecording = true;
-    voiceChunks = [];
-    if (voiceBtn) voiceBtn.classList.add("recording");
-    showVoiceToast("🎤 Segure e fale...", 15000);
 
-    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
-      if (!voiceRecording) {
-        try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (err) {}
+    voiceStreamActive = true;
+    voicePaused = false;
+    vadSpeaking = false;
+    vadPreRoll = [];
+    vadChunks = [];
+    setOrbState("listening");
+    showVoiceToast("Francisca ouvindo... pode falar!", 2500);
+
+    try {
+      audioCtx = new AudioCtx();
+      if (audioCtx.state === "suspended" && audioCtx.resume) audioCtx.resume();
+    } catch (e) {
+      stopVoiceStream(true);
+      showVoiceToast("Áudio indisponível neste navegador.", 3500);
+      return;
+    }
+
+    navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+    }).then(function (stream) {
+      if (!voiceStreamActive) {
+        try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
         return;
       }
-      mediaStream = stream;
-      var mime = pickVoiceMime();
-      var opts = mime ? { mimeType: mime } : undefined;
-      mediaRecorder = opts ? new window.MediaRecorder(stream, opts) : new window.MediaRecorder(stream);
-      mediaRecorder.ondataavailable = function (ev) {
-        if (ev.data && ev.data.size > 0) voiceChunks.push(ev.data);
-      };
-      mediaRecorder.onstop = function () {
-        var usedMime = (mediaRecorder && mediaRecorder.mimeType) || mime || "audio/mp4";
-        try {
-          if (mediaStream) mediaStream.getTracks().forEach(function (t) { t.stop(); });
-        } catch (err) {}
-        mediaStream = null;
-        mediaRecorder = null;
-        if (voiceChunks.length > 0) {
-          var blob = new Blob(voiceChunks, { type: usedMime });
-          voiceChunks = [];
-          sendVoiceAudio(blob, usedMime);
+      audioStream = stream;
+      audioSource = audioCtx.createMediaStreamSource(stream);
+      audioProcessor = audioCtx.createScriptProcessor(4096, 1, 1);
+      audioZeroGain = audioCtx.createGain();
+      audioZeroGain.gain.value = 0;
+
+      audioProcessor.onaudioprocess = function (ev) {
+        if (!voiceStreamActive || voicePaused) return;
+        var input = ev.inputBuffer.getChannelData(0);
+        var copy = new Float32Array(input.length);
+        var sumSq = 0;
+        for (var i = 0; i < input.length; i++) {
+          var v = input[i];
+          copy[i] = v;
+          sumSq += v * v;
+        }
+        var rms = Math.sqrt(sumSq / input.length);
+        var now = Date.now();
+
+        if (orbCore) {
+          var scale = 1 + Math.min(0.45, rms * 8);
+          orbCore.style.transform = "scale(" + scale.toFixed(2) + ")";
+        }
+
+        if (rms >= VAD_THRESHOLD) {
+          if (!vadSpeaking) {
+            vadSpeaking = true;
+            vadSpeechStart = now;
+            vadChunks = vadPreRoll.slice();
+            setOrbState("hearing");
+          }
+          vadLastVoice = now;
+          vadChunks.push(copy);
+        } else if (vadSpeaking) {
+          vadChunks.push(copy);
+          var silenceElapsed = now - vadLastVoice;
+          var speechElapsed = now - vadSpeechStart;
+          if (silenceElapsed >= VAD_SILENCE_MS || speechElapsed >= VAD_MAX_SPEECH_MS) {
+            var chunksToSend = vadChunks;
+            var durSpeech = vadLastVoice - vadSpeechStart;
+            vadSpeaking = false;
+            vadChunks = [];
+            vadPreRoll = [];
+            if (durSpeech >= VAD_MIN_SPEECH_MS) {
+              var wav = encodeWav16k(chunksToSend, audioCtx.sampleRate || 44100);
+              sendVoiceWav(wav);
+            } else {
+              setOrbState("listening");
+            }
+          }
+        } else {
+          vadPreRoll.push(copy);
+          if (vadPreRoll.length > 4) vadPreRoll.shift();
         }
       };
-      mediaRecorder.start();
+
+      audioSource.connect(audioProcessor);
+      audioProcessor.connect(audioZeroGain);
+      audioZeroGain.connect(audioCtx.destination);
     }, function () {
-      voiceRecording = false;
-      if (voiceBtn) voiceBtn.classList.remove("recording");
-      showVoiceToast("Microfone bloqueado. Abra https://" + window.location.hostname + ":8788/", 5000);
+      stopVoiceStream(true);
+      showVoiceToast("Permita o microfone em https://" + window.location.hostname + ":8788/", 5000);
     });
   }
 
-  function stopPushToTalk(e) {
-    if (e && e.preventDefault) e.preventDefault();
-    if (!voiceRecording) return;
-    voiceRecording = false;
-    if (voiceBtn) voiceBtn.classList.remove("recording");
-    if (mediaRecorder && mediaRecorder.state === "recording") {
-      try { mediaRecorder.stop(); } catch (err) {}
-    } else if (mediaStream) {
-      try { mediaStream.getTracks().forEach(function (t) { t.stop(); }); } catch (err) {}
-      mediaStream = null;
-    }
-  }
+  // Arrastar Orb livremente + toque curto liga/desliga streaming
+  if (voiceOrb) {
+    (function () {
+      var ORB_POS_KEY = "game_jota_orb_pos";
+      var orbSize = 54;
 
-  if (voiceBtn) {
-    voiceBtn.addEventListener("touchstart", startPushToTalk, { passive: false });
-    voiceBtn.addEventListener("touchend", stopPushToTalk, { passive: false });
-    voiceBtn.addEventListener("touchcancel", stopPushToTalk, { passive: false });
-    voiceBtn.addEventListener("mousedown", startPushToTalk);
-    voiceBtn.addEventListener("mouseup", stopPushToTalk);
-    voiceBtn.addEventListener("mouseleave", stopPushToTalk);
+      function applyOrbPos(x, y) {
+        var maxX = Math.max(8, window.innerWidth - orbSize - 8);
+        var maxY = Math.max(8, window.innerHeight - orbSize - 8);
+        if (x < 8) x = 8;
+        if (x > maxX) x = maxX;
+        if (y < 8) y = 8;
+        if (y > maxY) y = maxY;
+        voiceOrb.style.left = x + "px";
+        voiceOrb.style.top = y + "px";
+        voiceOrb.style.right = "auto";
+        voiceOrb.style.bottom = "auto";
+      }
+
+      try {
+        var saved = safeGetItem(ORB_POS_KEY);
+        if (saved) {
+          var p = JSON.parse(saved);
+          if (typeof p.x === "number" && typeof p.y === "number") applyOrbPos(p.x, p.y);
+        }
+      } catch (e) {}
+
+      var dragId = null;
+      var startX = 0;
+      var startY = 0;
+      var origLeft = 0;
+      var origTop = 0;
+      var dragged = false;
+
+      function startOrb(cx, cy, id) {
+        var rect = voiceOrb.getBoundingClientRect();
+        dragId = id;
+        startX = cx;
+        startY = cy;
+        origLeft = rect.left;
+        origTop = rect.top;
+        dragged = false;
+      }
+
+      function moveOrb(cx, cy) {
+        var dx = cx - startX;
+        var dy = cy - startY;
+        if (Math.abs(dx) + Math.abs(dy) > 10) dragged = true;
+        if (dragged) applyOrbPos(origLeft + dx, origTop + dy);
+      }
+
+      function endOrb() {
+        dragId = null;
+        if (dragged) {
+          var r = voiceOrb.getBoundingClientRect();
+          safeSetItem(ORB_POS_KEY, JSON.stringify({ x: Math.round(r.left), y: Math.round(r.top) }));
+        } else {
+          if (voiceStreamActive) stopVoiceStream(false);
+          else startVoiceStream();
+        }
+      }
+
+      voiceOrb.addEventListener("touchstart", function (e) {
+        e.preventDefault();
+        if (dragId === null && e.changedTouches.length > 0) {
+          var t = e.changedTouches[0];
+          startOrb(t.clientX, t.clientY, t.identifier);
+        }
+      }, { passive: false });
+
+      voiceOrb.addEventListener("touchmove", function (e) {
+        e.preventDefault();
+        for (var i = 0; i < e.changedTouches.length; i++) {
+          var t = e.changedTouches[i];
+          if (t.identifier === dragId) {
+            moveOrb(t.clientX, t.clientY);
+            break;
+          }
+        }
+      }, { passive: false });
+
+      function onTouchEnd(e) {
+        for (var i = 0; i < e.changedTouches.length; i++) {
+          if (e.changedTouches[i].identifier === dragId) {
+            endOrb();
+            break;
+          }
+        }
+      }
+      voiceOrb.addEventListener("touchend", onTouchEnd, { passive: false });
+      voiceOrb.addEventListener("touchcancel", onTouchEnd, { passive: false });
+
+      voiceOrb.addEventListener("mousedown", function (e) {
+        e.preventDefault();
+        startOrb(e.clientX, e.clientY, "mouse");
+        function mm(ev) { if (dragId === "mouse") moveOrb(ev.clientX, ev.clientY); }
+        function mu() {
+          window.removeEventListener("mousemove", mm);
+          window.removeEventListener("mouseup", mu);
+          if (dragId === "mouse") endOrb();
+        }
+        window.addEventListener("mousemove", mm);
+        window.addEventListener("mouseup", mu);
+      });
+    })();
   }
 
   function resumeConnection() {

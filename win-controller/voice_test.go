@@ -155,7 +155,7 @@ func TestVoicePowerRequiresConfirmationAndSAPIFallback(t *testing.T) {
 		sapiCalled <- text
 		return nil
 	}
-	engine := va.speakAsync("Teste offline")
+	engine, _ := va.speakAsync("Teste offline")
 	if engine != "sapi" {
 		t.Fatalf("expected sapi fallback, got %s", engine)
 	}
