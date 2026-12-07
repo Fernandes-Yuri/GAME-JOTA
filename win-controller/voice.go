@@ -31,7 +31,9 @@ Regras obrigatórias:
 3. Quando o usuário pedir uma ação no PC ou controle (abrir Roblox, tela cheia, volume, trocar modo, fechar jogo, ver status, desligar/reiniciar PC, pausar assistente), USE a ferramenta correspondente.
 4. Para desligar ou reiniciar o PC (system_power), NUNCA passe confirmed=true na primeira vez; pergunte primeiro se o usuário tem certeza e só passe confirmed=true se ele confirmar explicitamente.
 5. REGRA DE AJUDA NA ESCRITA: NUNCA preencha nem digite nomes de jogos ou palavras no lugar da criança. Sempre que ela perguntar como se escreve uma palavra, pedir ajuda para escrever ou quiser pesquisar um jogo (ex.: Blox Fruits, Brookhaven, Adopt Me, corrida, futebol), USE a ferramenta show_spelling_card com a palavra correta em CAIXA ALTA para mostrar o card transparente grande na tela, fale a palavra (e soletre se ela pedir) e incentive que ela mesma digite olhando o card. Se pedir para fechar ou tirar a palavra da tela, use hide_spelling_card.
-6. Se o usuário só quiser conversar ou tirar dúvida sobre Roblox ou jogos, responda de forma leve e rápida.`
+6. Interprete com tolerância a fala infantil, erros de pronúncia e transcrições fonéticas do Whisper: "bloquis fruts" é BLOX FRUITS, "brok reven" é BROOKHAVEN, "adote mi" é ADOPT ME, "dors" é DOORS e "pók" é Poki. Se houver um pedido claro de ajuda, jogo ou escrita, responda normalmente, mesmo sem ouvir seu nome. Para ajudar a escrever, use show_spelling_card com a grafia correta em CAIXA ALTA, sem digitar no lugar da criança.
+7. Se a fala for para outra pessoa na sala, uma reação espontânea ao jogo, áudio de TV ou fundo, ou um trecho sem sentido sem pedido para você, chame ignore_speech imediatamente e retorne texto vazio. Se precisar sinalizar o descarte sem a ferramenta, retorne somente [IGNORAR].
+8. Se o usuário só quiser conversar com você ou tirar dúvida sobre Roblox ou jogos, responda de forma leve e rápida.`
 
 type VoiceConfig struct {
 	GroqAPIKey     string
@@ -171,6 +173,19 @@ func (va *VoiceAssistant) StatusPayload() map[string]any {
 
 func voiceToolDefinitions() []map[string]any {
 	return []map[string]any{
+		{
+			"type": "function",
+			"function": map[string]any{
+				"name":        "ignore_speech",
+				"description": "Use quando a fala captada for conversa paralela (ex.: criança falando com o pai/mãe, reagindo sozinha ao jogo, áudio de TV/fundo) ou ruído sem pedido real para a Íris. NÃO fala nada na TV.",
+				"parameters": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"reason": map[string]any{"type": "string"},
+					},
+				},
+			},
+		},
 		{
 			"type": "function",
 			"function": map[string]any{
@@ -578,6 +593,22 @@ func (va *VoiceAssistant) speakAsync(text string) (string, int) {
 	return "sapi", durMs
 }
 
+func shouldIgnoreSpeech(msg chatMessage) bool {
+	if strings.EqualFold(strings.TrimSpace(msg.Content), "[IGNORAR]") {
+		return true
+	}
+	for _, tc := range msg.ToolCalls {
+		if tc.Function.Name == "ignore_speech" {
+			return true
+		}
+	}
+	return false
+}
+
+func ignoredSpeechResult(transcript string, actions []string) VoiceResult {
+	return VoiceResult{Transcript: transcript, Actions: actions, Provider: "ignored", TTS: "muted"}
+}
+
 func (va *VoiceAssistant) ProcessText(userText string, speak bool) (VoiceResult, error) {
 	userText = strings.TrimSpace(userText)
 	if userText == "" {
@@ -586,23 +617,27 @@ func (va *VoiceAssistant) ProcessText(userText string, speak bool) (VoiceResult,
 
 	va.mu.Lock()
 	// Keep short conversational history (last 8 messages)
-	if len(va.history) > 8 {
-		va.history = va.history[len(va.history)-8:]
+	history := va.history
+	if len(history) > 8 {
+		history = history[len(history)-8:]
 	}
 	ctx := va.server.injector.Foreground()
 	sysMsg := chatMessage{
 		Role:    "system",
 		Content: fmt.Sprintf("%s\nContexto atual da TV: app=%s, janela=%q.", assistantSystemPrompt, ctx.App, ctx.Title),
 	}
-	msgs := make([]chatMessage, 0, len(va.history)+2)
+	msgs := make([]chatMessage, 0, len(history)+2)
 	msgs = append(msgs, sysMsg)
-	msgs = append(msgs, va.history...)
+	msgs = append(msgs, history...)
 	msgs = append(msgs, chatMessage{Role: "user", Content: userText})
 	va.mu.Unlock()
 
 	msg, provider, err := va.llmFn(msgs)
 	if err != nil {
 		return VoiceResult{}, err
+	}
+	if shouldIgnoreSpeech(msg) {
+		return ignoredSpeechResult(userText, []string{"ignore_speech"}), nil
 	}
 
 	actions := []string{}
@@ -622,6 +657,9 @@ func (va *VoiceAssistant) ProcessText(userText string, speak bool) (VoiceResult,
 		}
 		finalMsg, finalProvider, err2 := va.llmFn(msgs)
 		if err2 == nil {
+			if shouldIgnoreSpeech(finalMsg) {
+				return ignoredSpeechResult(userText, []string{"ignore_speech"}), nil
+			}
 			msg = finalMsg
 			provider = finalProvider
 		}
@@ -679,6 +717,8 @@ func normalizePT(s string) string {
 		"ú", "u",
 		"ç", "c",
 		",", " ", ".", " ", "!", " ", "?", " ", ";", " ", ":", " ",
+		"[", " ", "]", " ", "(", " ", ")", " ", "—", " ", "–", " ",
+		"\"", " ", "“", " ", "”", " ", "…", " ",
 	)
 	s = replacer.Replace(s)
 	return strings.Join(strings.Fields(s), " ")
@@ -712,12 +752,50 @@ func isStopMicPhrase(norm string) bool {
 }
 
 func hasWakeWord(norm string) bool {
-	for _, w := range []string{"iris", "ires"} {
-		if strings.Contains(norm, w) {
+	for _, word := range strings.Fields(norm) {
+		if word == "iris" || word == "ires" {
 			return true
 		}
 	}
 	return false
+}
+
+func isParallelOrNoiseSpeech(norm string) bool {
+	switch norm {
+	case "legendas", "amara", "music", "musica":
+		return true
+	}
+	for _, phrase := range []string{
+		"obrigado por assistir", "obrigada por assistir", "inscreva se", "inscreva-se",
+		"legendas por", "legendas pela comunidade", "amara org",
+	} {
+		if strings.Contains(" "+norm+" ", " "+phrase+" ") {
+			return true
+		}
+	}
+	for _, address := range []string{
+		"pai", "papai", "mae", "mamae", "olha pai", "olha papai", "olha mae", "olha mamae",
+		"vem ca pai", "vem ca papai", "vem ca mae", "vem ca mamae",
+		"espera pai", "espera papai", "espera mae", "espera mamae",
+	} {
+		if norm == address || strings.HasPrefix(norm, address+" ") {
+			return true
+		}
+	}
+
+	words := strings.Fields(norm)
+	if len(words) == 0 || len(words) > 3 {
+		return false
+	}
+	for _, word := range words {
+		switch word {
+		case "ai", "ei", "oi", "nossa", "caramba", "morri", "aff", "eita", "opa",
+			"calma", "vai", "boa", "ufa", "ah", "eh", "hm":
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func (va *VoiceAssistant) localReply(transcript, reply, voiceMode string, actions []string, speak bool) VoiceResult {
@@ -893,6 +971,9 @@ func (va *VoiceAssistant) ProcessAudioWithMode(audio []byte, filename string, sp
 		return res, nil
 	}
 
+	if !hasWakeWord(norm) && isParallelOrNoiseSpeech(norm) {
+		return ignoredSpeechResult(transcript, nil), nil
+	}
 	if res, ok := va.tryLocalCommand(transcript, norm, speak); ok {
 		return res, nil
 	}

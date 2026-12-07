@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -283,5 +284,123 @@ func TestSpellingCardAndNoAutoType(t *testing.T) {
 	srv.handlePayload(map[string]any{"type": "close_spelling_card"})
 	if getStubSpellingOverlayWord() != "" {
 		t.Fatalf("expected close_spelling_card to hide overlay, got %q", getStubSpellingOverlayWord())
+	}
+}
+
+func TestVoiceIgnoresParallelSpeechLocally(t *testing.T) {
+	for _, transcript := range []string{
+		"pai, olha esse bicho aqui",
+		"Papai, abre o Roblox",
+		"Espera, mãe!",
+		"Vem cá, pai!",
+		"Morri!",
+		"Vai, vai!",
+		"Obrigado por assistir!",
+		"Inscreva-se no canal",
+		"Legendas pela comunidade Amara.org",
+		"[Música]",
+		"(Music)",
+	} {
+		t.Run(transcript, func(t *testing.T) {
+			mock := NewInputInjector().(*MockInputInjector)
+			va := NewVoiceAssistant(VoiceConfig{}, NewControllerServer(mock, "tok", true))
+			va.transcribeFn = func([]byte, string) (string, error) { return transcript, nil }
+			va.llmFn = func([]chatMessage) (chatMessage, string, error) {
+				t.Fatal("LLM called for locally ignored speech")
+				return chatMessage{}, "", nil
+			}
+			va.ttsSynthFn = func(string, string) ([]byte, error) {
+				t.Fatal("TTS called for locally ignored speech")
+				return nil, nil
+			}
+
+			res, err := va.ProcessAudioWithMode([]byte("wav"), "v.wav", true, false)
+			want := VoiceResult{Transcript: transcript, Provider: "ignored", TTS: "muted"}
+			if err != nil || !reflect.DeepEqual(res, want) {
+				t.Fatalf("got %#v, err=%v, want %#v", res, err, want)
+			}
+			if len(va.history) != 0 || len(mock.Events) != 0 {
+				t.Fatalf("discard changed history or sent input: %v, %v", va.history, mock.Events)
+			}
+		})
+	}
+}
+
+func TestVoiceIgnoresSpeechClassifiedByLLM(t *testing.T) {
+	ignore := toolCall{ID: "ignore", Type: "function"}
+	ignore.Function.Name = "ignore_speech"
+	launch := toolCall{ID: "launch", Type: "function"}
+	launch.Function.Name = "launch_app"
+	launch.Function.Arguments = `{"app_id":"roblox"}`
+	for name, response := range map[string]chatMessage{
+		"tool":   {Role: "assistant", ToolCalls: []toolCall{launch, ignore}},
+		"marker": {Role: "assistant", Content: " [IGNORAR] "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mock := NewInputInjector().(*MockInputInjector)
+			va := NewVoiceAssistant(VoiceConfig{}, NewControllerServer(mock, "tok", true))
+			for i := 0; i < 5; i++ {
+				va.history = append(va.history, chatMessage{Role: "user", Content: "Oi, Íris"}, chatMessage{Role: "assistant", Content: "Oi!"})
+			}
+			wantHistory := append([]chatMessage(nil), va.history...)
+			calls := 0
+			va.llmFn = func([]chatMessage) (chatMessage, string, error) {
+				calls++
+				return response, "groq", nil
+			}
+			va.ttsSynthFn = func(string, string) ([]byte, error) {
+				t.Fatal("TTS called for ignored speech")
+				return nil, nil
+			}
+
+			const transcript = "Você viu como ficou aquele castelo?"
+			res, err := va.ProcessText(transcript, true)
+			want := VoiceResult{Transcript: transcript, Actions: []string{"ignore_speech"}, Provider: "ignored", TTS: "muted"}
+			if err != nil || !reflect.DeepEqual(res, want) {
+				t.Fatalf("got %#v, err=%v, want %#v", res, err, want)
+			}
+			if calls != 1 || !reflect.DeepEqual(va.history, wantHistory) || len(mock.Events) != 0 {
+				t.Fatalf("expected one LLM call, unchanged history and no input, got %d calls, %v, %v", calls, va.history, mock.Events)
+			}
+		})
+	}
+}
+
+func TestVoiceSpellingWithChildSpeechAndWakeWord(t *testing.T) {
+	for _, tc := range []struct {
+		transcript string
+		word       string
+	}{
+		{"Íris, como escreve brok reven?", "BROOKHAVEN"},
+		{"Íris, mostra pro meu pai como escreve Roblox", "ROBLOX"},
+		{"Pai, Íres, como escreve Roblox?", "ROBLOX"},
+	} {
+		t.Run(tc.transcript, func(t *testing.T) {
+			mock := NewInputInjector().(*MockInputInjector)
+			va := NewVoiceAssistant(VoiceConfig{}, NewControllerServer(mock, "tok", true))
+			t.Cleanup(HideSpellingOverlay)
+			va.transcribeFn = func([]byte, string) (string, error) { return tc.transcript, nil }
+			va.llmFn = func(messages []chatMessage) (chatMessage, string, error) {
+				if messages[len(messages)-1].Role == "tool" {
+					return chatMessage{Role: "assistant", Content: "Olha a palavra na tela!"}, "groq", nil
+				}
+				if messages[len(messages)-1].Content != tc.transcript ||
+					!strings.Contains(messages[0].Content, `"brok reven" é BROOKHAVEN`) {
+					t.Fatalf("missing original transcript or phonetic guidance: %v", messages)
+				}
+				spell := toolCall{ID: "spell", Type: "function"}
+				spell.Function.Name = "show_spelling_card"
+				spell.Function.Arguments = `{"word":"` + strings.ToLower(tc.word) + `"}`
+				return chatMessage{Role: "assistant", ToolCalls: []toolCall{spell}}, "groq", nil
+			}
+
+			res, err := va.ProcessAudioWithMode([]byte("wav"), "v.wav", false, false)
+			if err != nil || res.Provider != "groq" || !reflect.DeepEqual(res.Actions, []string{"show_spelling_card:" + tc.word}) {
+				t.Fatalf("unexpected spelling response: %#v, err=%v", res, err)
+			}
+			if word := getStubSpellingOverlayWord(); word != tc.word || len(mock.Events) != 0 {
+				t.Fatalf("expected overlay %q without typing, got %q and %v", tc.word, word, mock.Events)
+			}
+		})
 	}
 }

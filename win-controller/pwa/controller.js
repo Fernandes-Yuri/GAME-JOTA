@@ -508,6 +508,7 @@
   }
 
   function checkOrientationGate() {
+    if (appRoot) appRoot.style.width = isRotated ? window.innerHeight + "px" : "";
     if (!rotateGate) return;
     var isPortrait = window.innerHeight > window.innerWidth;
     var pairOpen = pairModal && !pairModal.classList.contains("hidden");
@@ -1298,6 +1299,8 @@
   function setVirtualKbdOpen(open) {
     if (!virtualKbd) return;
     virtualKbd.classList.toggle("hidden", !open);
+    if (appRoot) appRoot.classList.toggle("kbd-open", open);
+    if (open) resetStick();
     if (spellingCard) spellingCard.classList.toggle("with-kbd", open);
     if (quickKbdBtn) quickKbdBtn.classList.toggle("active", open);
   }
@@ -1422,6 +1425,11 @@
     }
   }
 
+  function hideVoiceToast() {
+    clearTimeout(voiceToastTimer);
+    if (voiceToast) voiceToast.classList.add("hidden");
+  }
+
   function encodeWav16k(chunks, srcRate) {
     var totalLen = 0;
     for (var i = 0; i < chunks.length; i++) totalLen += chunks[i].length;
@@ -1473,15 +1481,19 @@
     return new Blob([buffer], { type: "audio/wav" });
   }
 
+  function resumeListening() {
+    clearTimeout(voiceResumeTimer);
+    voicePaused = false;
+    vadPreRoll = [];
+    vadChunks = [];
+    vadSpeaking = false;
+    setOrbState(!voiceStreamActive ? "idle" : voiceStandby ? "sleeping" : "listening");
+  }
+
   function resumeListeningAfter(ms) {
     clearTimeout(voiceResumeTimer);
     voiceResumeTimer = setTimeout(function () {
-      if (!voiceStreamActive) return;
-      voicePaused = false;
-      vadPreRoll = [];
-      vadChunks = [];
-      vadSpeaking = false;
-      setOrbState(voiceStandby ? "sleeping" : "listening");
+      if (voiceStreamActive) resumeListening();
     }, ms);
   }
 
@@ -1499,8 +1511,13 @@
       if (xhr.status >= 200 && xhr.status < 300) {
         try {
           var res = JSON.parse(xhr.responseText);
+          if (res.provider === "ignored" || !res.reply) {
+            hideVoiceToast();
+            resumeListening();
+            return;
+          }
           setOrbState("speaking");
-          showVoiceToast(res.reply || "Pronto!", 4500);
+          showVoiceToast(res.reply, 4500);
           var waitMs = (res.duration_ms || 1500) + 450;
           if (voiceStreamActive) resumeListeningAfter(waitMs);
           else setTimeout(function () { setOrbState("idle"); voicePaused = false; }, waitMs);
@@ -1525,10 +1542,8 @@
       return;
     }
     voicePaused = true;
-    if (!voiceStandby) {
-      setOrbState("thinking");
-      showVoiceToast("Íris pensando...", 20000);
-    }
+    hideVoiceToast();
+    if (!voiceStandby) setOrbState("thinking");
     var url = voiceStandby ? "/api/voice?standby=1" : "/api/voice";
     var xhr = new XMLHttpRequest();
     xhr.open("POST", url, true);
@@ -1539,33 +1554,23 @@
       if (xhr.status >= 200 && xhr.status < 300) {
         try {
           var res = JSON.parse(xhr.responseText);
+          if (res.voice_mode === "sleep") voiceStandby = true;
+          else if (res.voice_mode === "wake") voiceStandby = false;
+          if (res.provider === "ignored" || !res.reply) {
+            hideVoiceToast();
+            resumeListening();
+            return;
+          }
           if (res.voice_mode === "stop") {
             safeSetItem(VOICE_AUTOSTART_KEY, "0");
             setOrbState("speaking");
-            showVoiceToast(res.reply || "Microfone desligado", 3000);
+            showVoiceToast(res.reply, 3000);
             setTimeout(function () { stopVoiceStream(true); }, (res.duration_ms || 1200) + 300);
             return;
           }
-          if (res.voice_mode === "sleep") {
-            voiceStandby = true;
-            if (!res.reply) {
-              resumeListeningAfter(200);
-              return;
-            }
-            setOrbState("speaking");
-            showVoiceToast("💤 " + res.reply, 4000);
-            resumeListeningAfter((res.duration_ms || 1600) + 450);
-            return;
-          }
-          if (res.voice_mode === "wake") {
-            voiceStandby = false;
-          }
-          if (!res.transcript) {
-            resumeListeningAfter(250);
-            return;
-          }
           setOrbState("speaking");
-          showVoiceToast("\"" + res.transcript + "\" → " + (res.reply || "Pronto!"), 5000);
+          if (res.voice_mode === "sleep") showVoiceToast("💤 " + res.reply, 4000);
+          else showVoiceToast("\"" + res.transcript + "\" → " + res.reply, 5000);
           resumeListeningAfter((res.duration_ms || 1600) + 450);
           return;
         } catch (e) {}

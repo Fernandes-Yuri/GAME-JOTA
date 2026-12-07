@@ -27,6 +27,7 @@ html, body {
 .hidden { display: none !important; }
 
 .app-root {
+  --keyboard-height: min(236px, 63%);
   width: 100%;
   height: 100%;
   position: relative;
@@ -204,7 +205,6 @@ html, body {
 }
 
 .rotate-gate {
-  z-index: 90;
   background: rgba(6, 10, 22, 0.96);
 }
 
@@ -801,8 +801,9 @@ html, body {
   position: absolute;
   top: 44px;
   left: 50%;
-  transform: translateX(-50%);
-  min-width: 260px;
+  -webkit-transform: translate3d(-50%, 0, 0);
+  transform: translate3d(-50%, 0, 0);
+  min-width: min(260px, 88%);
   max-width: 88%;
   padding: 8px 16px 10px;
   border-radius: 16px;
@@ -811,7 +812,7 @@ html, body {
   backdrop-filter: blur(8px);
   border: 2px solid rgba(56, 189, 248, 0.85);
   box-shadow: 0 10px 32px rgba(0, 0, 0, 0.55), 0 0 18px rgba(56, 189, 248, 0.25);
-  z-index: 82;
+  z-index: 98;
   pointer-events: none;
   text-align: center;
 }
@@ -857,7 +858,8 @@ html, body {
   word-break: break-word;
 }
 .spelling-card.with-kbd {
-  top: 40px;
+  top: auto;
+  bottom: calc(var(--keyboard-height) + 6px);
   padding: 6px 14px 8px;
 }
 .spelling-card.with-kbd .spelling-word {
@@ -870,18 +872,30 @@ html, body {
   left: 0;
   right: 0;
   bottom: 0;
-  z-index: 80;
+  height: var(--keyboard-height);
+  z-index: 95;
+  -webkit-transform: translate3d(0, 0, 0);
+  transform: translate3d(0, 0, 0);
   background: rgba(8, 13, 28, 0.96);
   border-top: 2px solid rgba(56, 189, 248, 0.55);
   box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.7);
-  padding: 6px 8px 8px;
+  padding: 5px 8px 8px;
+  padding-right: max(8px, env(safe-area-inset-right));
+  padding-bottom: max(8px, env(safe-area-inset-bottom));
+  padding-left: max(8px, env(safe-area-inset-left));
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   touch-action: none;
+}
+#appRoot.kbd-open #stickBase,
+#appRoot.rotated.kbd-open + .voice-orb {
+  visibility: hidden;
+  pointer-events: none;
 }
 .vkbd-bar {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -905,13 +919,15 @@ html, body {
 }
 .vkbd-row {
   display: flex;
+  flex: 1;
+  min-height: 0;
   gap: 4px;
   width: 100%;
 }
 .vk-key {
   flex: 1;
   min-width: 0;
-  height: 44px;
+  padding: 0;
   border-radius: 10px;
   border: 1px solid rgba(99, 132, 224, 0.45);
   background: linear-gradient(180deg, #1e2d5a 0%, #131e3d 100%);

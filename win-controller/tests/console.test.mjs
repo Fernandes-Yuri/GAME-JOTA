@@ -9,7 +9,7 @@
  *  - touchpad relativo coalescido (mouse_move), clamp ±200, tap/2 dedos;
  *  - posse dos recursos antigos (token, gate de orientação, botões, etc.).
  *
- * Rodar: node --test pwa-controller/tests
+ * Rodar: node --test win-controller/tests/console.test.mjs
  */
 
 import { test } from "node:test";
@@ -45,6 +45,7 @@ const ELEMENT_IDS = [
   "consoleTriangle", "consoleSquare", "consoleCircle", "consoleCross",
   "consoleL1", "consoleR1", "consoleSelect", "consoleStart",
   "mouseEnter", "mouseBack",
+  "quickKbdBtn", "virtualKbd", "vkbdCloseBtn", "spellingCard", "voiceOrb", "voiceToast",
 ];
 
 const PROFILE_PILL_IDS = ["poki", "wasd", "console"];
@@ -169,7 +170,7 @@ function boot(options = {}) {
   ELEMENT_IDS.forEach((id) => ensureElement(id));
   // Classes iniciais do index.html (o controller conta com elas até interagir)
   ["mouseView", "openGameBtn", "installGuide", "pairModal", "rotateGate",
-    "qrVideo", "qrCanvas", "consoleCluster"].forEach((id) => {
+    "qrVideo", "qrCanvas", "consoleCluster", "virtualKbd", "spellingCard", "voiceToast"].forEach((id) => {
     ensureElement(id).classList.add("hidden");
   });
   ensureElement("stickBase").rect = { left: 0, top: 0, width: 156, height: 156 };
@@ -187,7 +188,10 @@ function boot(options = {}) {
   function FakeXHR() {}
   FakeXHR.prototype.open=function(method,path){this.method=method;this.path=path;};
   FakeXHR.prototype.setRequestHeader=function(){};
-  FakeXHR.prototype.send=function(body){requests.push({method:this.method,path:this.path,body:JSON.parse(body)});};
+  FakeXHR.prototype.send = function (body) {
+    requests.push({ method: this.method, path: this.path, body: typeof body === "string" ? JSON.parse(body) : body });
+    if (options.onRequest) options.onRequest(this);
+  };
   const document = {
     getElementById(id) { return ensureElement(id); },
     querySelectorAll(selector) {
@@ -294,6 +298,7 @@ function boot(options = {}) {
     clearInterval() {},
     requestAnimationFrame: fakeRaf,
     cancelAnimationFrame() {},
+    ...options.globals,
   };
   sandbox.window = sandbox;
   sandbox.self = sandbox;
@@ -384,4 +389,83 @@ test("Roblox touchpad: 2 taps = instant left click, no right-click submenu on mu
  // 3 rapid taps -> never sends right click (button 3)
  e.clearSent();tap();tap();tap();e.flushTimers();
  assert.equal(e.sent().some(m=>m.type==="mouse_btn"&&m.button===3),false);
+});
+
+test("opening the virtual keyboard releases the stick until the keyboard closes", () => {
+  const e = boot();
+  const { appRoot, quickKbdBtn, virtualKbd, vkbdCloseBtn, spellingCard, stickBase, stickKnob } = e.elements;
+  const heldTouch = [{ id: 1, x: 78, y: 10 }];
+  e.fireTouch(stickBase, "touchstart", heldTouch);
+  assert.deepEqual(e.sent(), [{ type: "key", key: "w", pressed: true }]);
+
+  e.fireClick(quickKbdBtn);
+  assert.equal(appRoot.classList.contains("kbd-open"), true);
+  assert.equal(virtualKbd.classList.contains("hidden"), false);
+  assert.equal(spellingCard.classList.contains("with-kbd"), true);
+  assert.equal(stickBase.classList.contains("active"), false);
+  assert.equal(stickKnob.style.transform, "translate3d(0,0,0)");
+  e.fireTouch(stickBase, "touchmove", heldTouch);
+  assert.deepEqual(e.sent().slice(1), [{ type: "key", key: "w", pressed: false }]);
+
+  e.fireClick(vkbdCloseBtn);
+  assert.equal(appRoot.classList.contains("kbd-open"), false);
+  assert.equal(virtualKbd.classList.contains("hidden"), true);
+  assert.equal(spellingCard.classList.contains("with-kbd"), false);
+  e.fireTouch(stickBase, "touchstart", heldTouch);
+  assert.deepEqual(e.sent().at(-1), { type: "key", key: "w", pressed: true });
+});
+
+test("ignored audio resumes listening immediately and keeps the voice toast hidden", async () => {
+  let now = 1000;
+  const processor = { connect() {} };
+  const voiceRequests = [];
+  class FakeAudioContext {
+    createMediaStreamSource() { return { connect() {} }; }
+    createScriptProcessor() { return processor; }
+    createGain() { return { gain: {}, connect() {} }; }
+  }
+  const e = boot({
+    globals: {
+      AudioContext: FakeAudioContext,
+      Blob,
+      Date: { now: () => now },
+      navigator: { mediaDevices: { getUserMedia: async () => ({}) } },
+    },
+    onRequest(xhr) { voiceRequests.push(xhr); },
+  });
+  const { voiceOrb, voiceToast } = e.elements;
+  e.fireTouch(voiceOrb, "touchstart", [{ id: 1 }]);
+  e.fireTouch(voiceOrb, "touchend", [{ id: 1 }]);
+  await Promise.resolve();
+
+  function feedAudio(value, advance) {
+    now += advance;
+    const samples = new Float32Array(4096).fill(value);
+    processor.onaudioprocess({ inputBuffer: { getChannelData: () => samples } });
+  }
+
+  const responses = [
+    { provider: "ignored", transcript: "Pai, olha isso", reply: "" },
+    { provider: "ignored", transcript: "TV ao fundo", reply: "Texto descartado" },
+    { provider: "groq-stt", transcript: "", reply: "" },
+    { provider: "groq", transcript: "Oi, Íris", reply: "Oi!" },
+  ];
+  for (const [i, response] of responses.entries()) {
+    feedAudio(0.2, 100);
+    feedAudio(0.2, 400);
+    feedAudio(0, 1100);
+    assert.equal(voiceRequests.length, i + 1);
+    assert.equal(voiceRequests[i].path, "/api/voice");
+    assert.equal(voiceOrb.classList.contains("thinking"), true);
+    assert.equal(voiceToast.classList.contains("hidden"), true);
+
+    const xhr = voiceRequests[i];
+    xhr.status = 200;
+    xhr.responseText = JSON.stringify(response);
+    xhr.onload();
+    const silent = response.provider === "ignored" || response.reply === "";
+    assert.equal(voiceOrb.classList.contains("listening"), silent);
+    assert.equal(voiceOrb.classList.contains("speaking"), !silent);
+    assert.equal(voiceToast.classList.contains("hidden"), silent);
+  }
 });
