@@ -1250,7 +1250,7 @@
     if (!text) return;
     voicePaused = true;
     setOrbState("thinking");
-    showVoiceToast("Francisca pensando...", 15000);
+    showVoiceToast("Íris pensando...", 15000);
     var xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/voice/text", true);
     xhr.setRequestHeader("Authorization", "Bearer " + token);
@@ -1275,7 +1275,7 @@
     xhr.onerror = xhr.ontimeout = function () {
       voicePaused = false;
       setOrbState(voiceStreamActive ? "listening" : "idle");
-      showVoiceToast("Sem resposta da Francisca no PC.", 3500);
+      showVoiceToast("Sem resposta da Íris no PC.", 3500);
     };
     xhr.send(JSON.stringify({ text: text, speak: true }));
   }
@@ -1288,7 +1288,7 @@
     voicePaused = true;
     if (!voiceStandby) {
       setOrbState("thinking");
-      showVoiceToast("Francisca pensando...", 20000);
+      showVoiceToast("Íris pensando...", 20000);
     }
     var url = voiceStandby ? "/api/voice?standby=1" : "/api/voice";
     var xhr = new XMLHttpRequest();
@@ -1361,7 +1361,7 @@
     audioStream = null;
     audioCtx = null;
     setOrbState("idle");
-    if (!silent) showVoiceToast("Francisca em espera", 1800);
+    if (!silent) showVoiceToast("Íris em espera", 1800);
   }
 
   function startVoiceStream() {
@@ -1369,7 +1369,7 @@
     var canMic = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && AudioCtx);
     if (!canMic) {
       var typed = window.prompt(
-        "Fale pelo microfone do teclado ou digite para a Francisca (para conversa contínua no Orb, abra https://" + window.location.hostname + ":8788/):"
+        "Fale pelo microfone do teclado ou digite para a Íris (para conversa contínua no Orb, abra https://" + window.location.hostname + ":8788/):"
       );
       if (typed && typed.replace(/\s+/g, "")) sendVoiceText(typed);
       return;
@@ -1381,7 +1381,7 @@
     vadPreRoll = [];
     vadChunks = [];
     setOrbState("listening");
-    showVoiceToast("Francisca ouvindo... pode falar!", 2500);
+    showVoiceToast("Íris ouvindo... pode falar!", 2500);
 
     try {
       audioCtx = new AudioCtx();

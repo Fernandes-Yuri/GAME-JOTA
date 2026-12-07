@@ -24,7 +24,7 @@ const (
 	deepseekChatModel = "deepseek-chat"
 )
 
-const assistantSystemPrompt = `Você é a Francisca, assistente de voz divertida e direta do console GAME-JOTA na TV da sala.
+const assistantSystemPrompt = `Você é a Íris, assistente de voz divertida e direta do console GAME-JOTA na TV da sala.
 Regras obrigatórias:
 1. Fale sempre em português do Brasil, de forma natural, amigável e CURTA (no máximo 1 a 2 frases curtas), pois sua resposta será falada na TV durante o jogo.
 2. NUNCA use markdown, asteriscos, listas ou emojis na resposta falada.
@@ -625,7 +625,7 @@ func isStopMicPhrase(lower string) bool {
 }
 
 func hasWakeWord(lower string) bool {
-	for _, w := range []string{"francisca", "chica", "francis"} {
+	for _, w := range []string{"íris", "iris", "íres", "ires"} {
 		if strings.Contains(lower, w) {
 			return true
 		}
@@ -695,7 +695,7 @@ func (va *VoiceAssistant) ProcessAudioWithMode(audio []byte, filename string, sp
 	}
 
 	if isSleepPhrase(lower) {
-		reply := "Beleza, fiquei em espera. É só chamar Francisca quando precisar!"
+		reply := "Beleza, fiquei em espera. É só chamar Íris quando precisar!"
 		ttsEngine, durMs := "muted", 0
 		if speak {
 			ttsEngine, durMs = va.speakAsync(reply)
