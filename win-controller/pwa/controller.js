@@ -597,6 +597,8 @@
         var msg = JSON.parse(ev.data);
         if (msg.type === "context") {
           applyContext(msg);
+        } else if (msg.type === "spelling_card") {
+          renderSpellingCard(!!msg.visible, msg.word || "");
         } else if (msg.type === "control_override") {
           if (msg.profile && findProfile(msg.profile)) {
             setProfile(msg.profile);
@@ -1265,6 +1267,27 @@
       clearTimeout(timer);armed=false;btn.textContent=label;api("/api/system",{action:action});
     });
   })(systems[si]);
+  var spellingCard = document.getElementById("spellingCard");
+  var spellingWordEl = document.getElementById("spellingWord");
+  var spellingCloseBtn = document.getElementById("spellingCloseBtn");
+  function renderSpellingCard(visible, word) {
+    if (!spellingCard || !spellingWordEl) return;
+    if (visible && word) {
+      spellingWordEl.textContent = String(word).toUpperCase();
+      spellingCard.classList.remove("hidden");
+    } else {
+      spellingCard.classList.add("hidden");
+      spellingWordEl.textContent = "";
+    }
+  }
+  if (spellingCloseBtn) {
+    spellingCloseBtn.addEventListener("click", function (e) {
+      if (e && e.preventDefault) e.preventDefault();
+      if (e && e.stopPropagation) e.stopPropagation();
+      renderSpellingCard(false, "");
+      send({ type: "close_spelling_card" });
+    });
+  }
   // -------------------------------------------------------------------
   // Orb Flutuante Arrastável — Conversa Contínua em Streaming (iOS 15)
   // Usa Web Audio API (PCM 16kHz WAV + VAD) em vez de MediaRecorder

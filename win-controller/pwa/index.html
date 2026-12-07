@@ -10,7 +10,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="icon" type="image/png" href="/static/icon-192.png" />
   <title>GAME-JOTA Controle</title>
-  <link rel="stylesheet" href="/static/style.css?v=13" />
+  <link rel="stylesheet" href="/static/style.css?v=14" />
 </head>
 <body>
 <div id="appRoot" class="app-root" data-profile="poki">
@@ -130,10 +130,17 @@
 <main id="gamesView" class="games-view hidden"><div id="appCards" class="app-cards"></div><div class="system-bar"><button data-system="close_app">Fechar Jogo</button><button data-system="shutdown">Desligar PC</button><button data-system="reboot">Reiniciar PC</button></div><p id="launchStatus" role="status"></p></main>
   <div id="voiceToast" class="voice-toast hidden" role="status"></div>
 </div>
+<div id="spellingCard" class="spelling-card hidden" role="region" aria-label="Palavra para digitar">
+  <div class="spelling-head">
+    <span class="spelling-label">ÍRIS · ESCREVA ASSIM</span>
+    <button id="spellingCloseBtn" class="spelling-close" type="button" aria-label="Fechar palavra">✕</button>
+  </div>
+  <div id="spellingWord" class="spelling-word"></div>
+</div>
 <div id="voiceOrb" class="voice-orb" role="button" aria-label="Assistente Íris">
   <div class="orb-ring"></div>
   <div class="orb-core"></div>
 </div>
-<script src="/static/controller.js?v=16"></script>
+<script src="/static/controller.js?v=17"></script>
 </body>
 </html>

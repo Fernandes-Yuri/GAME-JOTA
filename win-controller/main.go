@@ -258,6 +258,13 @@ func (s *ControllerServer) handlePayload(payload map[string]any) map[string]any 
 	case "text":
 		text, _ := payload["text"].(string)
 		s.injector.SendText(text)
+	case "close_spelling_card":
+		HideSpellingOverlay()
+		s.BroadcastJSON(map[string]any{
+			"type":    "spelling_card",
+			"visible": false,
+			"word":    "",
+		})
 	}
 	return nil
 }

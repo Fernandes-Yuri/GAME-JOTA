@@ -220,3 +220,68 @@ func TestLocalFastPathAndTTSCache(t *testing.T) {
 		t.Fatalf("expected TTS cache hit, calls went from %d to %d", before, ttsCalls)
 	}
 }
+
+func TestSpellingCardAndNoAutoType(t *testing.T) {
+	mock := NewInputInjector().(*MockInputInjector)
+	srv := NewControllerServer(mock, "tok", true)
+	va := NewVoiceAssistant(VoiceConfig{GroqAPIKey: "fake", VoiceName: "pt-BR-FranciscaNeural"}, srv)
+	va.ttsSynthFn = func(text, voice string) ([]byte, error) { return []byte("MP3"), nil }
+	va.playMP3Fn = func(mp3 []byte) error { return nil }
+
+	// Verify type_text is NOT exposed to the LLM (child types it themselves)
+	for _, tool := range voiceToolDefinitions() {
+		fn := tool["function"].(map[string]any)
+		if fn["name"] == "type_text" {
+			t.Fatalf("type_text should not be exposed to LLM")
+		}
+	}
+
+	call := 0
+	va.llmFn = func(messages []chatMessage) (chatMessage, string, error) {
+		call++
+		if call == 1 {
+			tc := toolCall{ID: "tc-spell", Type: "function"}
+			tc.Function.Name = "show_spelling_card"
+			tc.Function.Arguments = `{"word":"Blox Fruits"}`
+			return chatMessage{Role: "assistant", ToolCalls: []toolCall{tc}}, "groq", nil
+		}
+		return chatMessage{Role: "assistant", Content: "Coloquei BLOX FRUITS na tela para você digitar!"}, "groq", nil
+	}
+
+	res, err := va.ProcessText("como escreve blox fruits", true)
+	if err != nil {
+		t.Fatalf("ProcessText failed: %v", err)
+	}
+	if getStubSpellingOverlayWord() != "BLOX FRUITS" {
+		t.Fatalf("expected TV overlay word BLOX FRUITS, got %q", getStubSpellingOverlayWord())
+	}
+	if len(mock.Events) != 0 {
+		t.Fatalf("expected zero typed keys on PC, got %v", mock.Events)
+	}
+	if len(res.Actions) != 1 || res.Actions[0] != "show_spelling_card:BLOX FRUITS" {
+		t.Fatalf("unexpected actions: %v", res.Actions)
+	}
+
+	// Local fast-path closes card without calling LLM
+	va.llmFn = func(messages []chatMessage) (chatMessage, string, error) {
+		t.Fatalf("LLM should not be called when closing card")
+		return chatMessage{}, "", nil
+	}
+	va.transcribeFn = func(audio []byte, filename string) (string, error) {
+		return "tira a palavra", nil
+	}
+	closeRes, err := va.ProcessAudioWithMode([]byte("wav"), "v.wav", true, false)
+	if err != nil || closeRes.Provider != "local-fast" {
+		t.Fatalf("expected local-fast close, got %#v err=%v", closeRes, err)
+	}
+	if getStubSpellingOverlayWord() != "" {
+		t.Fatalf("expected TV overlay hidden, got %q", getStubSpellingOverlayWord())
+	}
+
+	// WebSocket close_spelling_card also hides overlay
+	ShowSpellingOverlay("BROOKHAVEN")
+	srv.handlePayload(map[string]any{"type": "close_spelling_card"})
+	if getStubSpellingOverlayWord() != "" {
+		t.Fatalf("expected close_spelling_card to hide overlay, got %q", getStubSpellingOverlayWord())
+	}
+}

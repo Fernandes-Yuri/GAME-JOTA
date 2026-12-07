@@ -28,9 +28,10 @@ const assistantSystemPrompt = `Você é a Íris, assistente de voz divertida e d
 Regras obrigatórias:
 1. Fale sempre em português do Brasil, de forma natural, amigável e CURTA (no máximo 1 a 2 frases curtas), pois sua resposta será falada na TV durante o jogo.
 2. NUNCA use markdown, asteriscos, listas ou emojis na resposta falada.
-3. Quando o usuário pedir uma ação no PC ou controle (abrir Roblox, tela cheia, volume, trocar modo, digitar texto, fechar jogo, ver status, desligar/reiniciar PC), USE a ferramenta correspondente.
+3. Quando o usuário pedir uma ação no PC ou controle (abrir Roblox, tela cheia, volume, trocar modo, fechar jogo, ver status, desligar/reiniciar PC, pausar assistente), USE a ferramenta correspondente.
 4. Para desligar ou reiniciar o PC (system_power), NUNCA passe confirmed=true na primeira vez; pergunte primeiro se o usuário tem certeza e só passe confirmed=true se ele confirmar explicitamente.
-5. Se o usuário só quiser conversar ou tirar dúvida sobre Roblox ou jogos, responda de forma leve e rápida.`
+5. REGRA DE AJUDA NA ESCRITA: NUNCA preencha nem digite nomes de jogos ou palavras no lugar da criança. Sempre que ela perguntar como se escreve uma palavra, pedir ajuda para escrever ou quiser pesquisar um jogo (ex.: Blox Fruits, Brookhaven, Adopt Me, corrida, futebol), USE a ferramenta show_spelling_card com a palavra correta em CAIXA ALTA para mostrar o card transparente grande na tela, fale a palavra (e soletre se ela pedir) e incentive que ela mesma digite olhando o card. Se pedir para fechar ou tirar a palavra da tela, use hide_spelling_card.
+6. Se o usuário só quiser conversar ou tirar dúvida sobre Roblox ou jogos, responda de forma leve e rápida.`
 
 type VoiceConfig struct {
 	GroqAPIKey     string
@@ -228,15 +229,26 @@ func voiceToolDefinitions() []map[string]any {
 		{
 			"type": "function",
 			"function": map[string]any{
-				"name":        "type_text",
-				"description": "Digita um texto na janela ativa do PC (chat do Roblox, pesquisa, etc).",
+				"name":        "show_spelling_card",
+				"description": "Mostra um card transparente grande em CAIXA ALTA na TV e no celular com a palavra ou nome do jogo para a criança ler e digitar sozinha (nunca digita no lugar dela).",
 				"parameters": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
-						"text": map[string]any{"type": "string"},
+						"word": map[string]any{
+							"type":        "string",
+							"description": "Palavra ou nome do jogo em CAIXA ALTA, ex: BLOX FRUITS",
+						},
 					},
-					"required": []string{"text"},
+					"required": []string{"word"},
 				},
+			},
+		},
+		{
+			"type": "function",
+			"function": map[string]any{
+				"name":        "hide_spelling_card",
+				"description": "Fecha o card transparente da palavra na TV e no celular.",
+				"parameters":  map[string]any{"type": "object", "properties": map[string]any{}},
 			},
 		},
 		{
@@ -452,10 +464,28 @@ func (va *VoiceAssistant) executeTool(tc toolCall) (string, string) {
 		})
 		return fmt.Sprintf(`{"ok":true,"mode":%q,"profile":%q}`, mode, profile), "switch_mode:" + mode
 
-	case "type_text":
-		text, _ := args["text"].(string)
-		n := va.server.injector.SendText(text)
-		return fmt.Sprintf(`{"ok":true,"typed_chars":%d}`, n), "type_text"
+	case "show_spelling_card":
+		word, _ := args["word"].(string)
+		word = strings.ToUpper(strings.TrimSpace(word))
+		if word == "" {
+			return `{"ok":false,"error":"palavra vazia"}`, ""
+		}
+		ShowSpellingOverlay(word)
+		va.server.BroadcastJSON(map[string]any{
+			"type":    "spelling_card",
+			"visible": true,
+			"word":    word,
+		})
+		return fmt.Sprintf(`{"ok":true,"word":%q}`, word), "show_spelling_card:" + word
+
+	case "hide_spelling_card":
+		HideSpellingOverlay()
+		va.server.BroadcastJSON(map[string]any{
+			"type":    "spelling_card",
+			"visible": false,
+			"word":    "",
+		})
+		return `{"ok":true}`, "hide_spelling_card"
 
 	case "close_current_app":
 		if err := va.server.injector.System("close_app"); err != nil {
@@ -713,6 +743,18 @@ func (va *VoiceAssistant) tryLocalCommand(transcript, norm string, speak bool) (
 	}
 	if isSleepPhrase(norm) {
 		return va.localReply(transcript, "Beleza, fiquei em espera. É só chamar Íris quando precisar!", "sleep", []string{"voice_sleep"}, speak), true
+	}
+	// Close spelling card locally (instant, no LLM)
+	for _, p := range []string{"fecha o card", "fechar o card", "tira o card", "tirar o card", "tira a palavra", "tirar a palavra", "fecha a palavra", "fechar a palavra", "esconde a palavra", "apaga a palavra"} {
+		if strings.Contains(norm, p) {
+			HideSpellingOverlay()
+			va.server.BroadcastJSON(map[string]any{
+				"type":    "spelling_card",
+				"visible": false,
+				"word":    "",
+			})
+			return va.localReply(transcript, "Prontinho, tirei a palavra da tela!", "", []string{"hide_spelling_card"}, speak), true
+		}
 	}
 	// Quick greetings (only when short, no extra question)
 	for _, g := range []string{"oi iris", "ola iris", "e ai iris", "bom dia iris", "boa tarde iris", "boa noite iris", "acorda iris", "iris"} {
