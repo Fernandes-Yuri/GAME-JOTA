@@ -363,3 +363,23 @@ test("shutdown requires two taps within confirmation timeout",()=>{
  e.flushTimers();e.fireClick(btn);assert.equal(e.requests.length,0);
  e.fireClick(btn);assert.deepEqual(e.requests,[{method:"POST",path:"/api/system",body:{action:"shutdown"}}]);
 });
+
+test("Roblox touchpad: 2 taps = right click, 3 taps = left click, no ghost camera_drag",()=>{
+ const e=boot();e.gameJota().setProfile("wasd");
+ const tap=()=>{e.fireTouch(e.elements.cameraPad,"touchstart",[{x:10,y:10}]);e.fireTouch(e.elements.cameraPad,"touchend",[{x:10,y:10}]);};
+ // 1 tap -> nothing
+ e.clearSent();tap();e.flushTimers();
+ assert.deepEqual(e.sent(),[]);
+ // 2 taps -> right click (button 3), no camera_drag
+ e.clearSent();tap();tap();e.flushTimers();e.flushTimers();
+ assert.deepEqual(JSON.parse(JSON.stringify(e.sent())),[
+  {type:"mouse_btn",button:3,pressed:true},
+  {type:"mouse_btn",button:3,pressed:false},
+ ]);
+ // 3 taps -> left click (button 1) immediately, no camera_drag
+ e.clearSent();tap();tap();tap();e.flushTimers();
+ assert.deepEqual(JSON.parse(JSON.stringify(e.sent())),[
+  {type:"mouse_btn",button:1,pressed:true},
+  {type:"mouse_btn",button:1,pressed:false},
+ ]);
+});

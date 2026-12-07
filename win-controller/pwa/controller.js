@@ -52,7 +52,7 @@
       emoji: "🎮",
       layout: "diamond",
       stickHint: "W A S D",
-      cameraHint: "ARRASTE · GIRAR CÂMERA (ROBLOX)",
+      cameraHint: "ARRASTE · CÂMERA · 2× DIR · 3× ESQ",
       tapToClick: false,
       stick: { up: "w", down: "s", left: "a", right: "d" },
       buttons: {
@@ -743,6 +743,7 @@
 
   function resetStick() {
     stickTouchId = null;
+    if (stickBase && stickBase.classList) stickBase.classList.remove("active");
     resetDirState();
   }
 
@@ -752,6 +753,7 @@
       if (stickTouchId === null && e.changedTouches.length > 0) {
         var t = e.changedTouches[0];
         stickTouchId = t.identifier;
+        if (stickBase.classList) stickBase.classList.add("active");
         updateStick(t.clientX, t.clientY);
       }
     }, { passive: false });
@@ -788,6 +790,7 @@
     if (!el) return;
     var sensitivity = opts && typeof opts.sensitivity === "number" ? opts.sensitivity : 1.4;
     var tapClickOpt = opts && opts.tapClick;
+    var tapButtonsOpt = opts && opts.tapButtons;
     var twoFingerRightClick = opts && opts.twoFingerRight;
     var doubleTapOnly = !!(opts && opts.doubleTapOnly);
     var rightDragOpt = opts && opts.rightDrag;
@@ -796,8 +799,13 @@
     var lastX = 0;
     var lastY = 0;
     var movedPx = 0;
+    var dragActive = false;
     var multiTouch = false;
-    var lastTapTs = 0;
+    var tapCount = 0;
+    var tapTimer = null;
+    var feedbackTimer = null;
+    var MULTI_TAP_MS = 260;
+    var DRAG_THRESHOLD_PX = 6;
     var accumX = 0;
     var accumY = 0;
     var rafPending = false;
@@ -810,9 +818,39 @@
       return !!tapClickOpt;
     }
 
+    function getTapButtons() {
+      if (typeof tapButtonsOpt === "function") return tapButtonsOpt() || null;
+      if (tapButtonsOpt) return tapButtonsOpt;
+      if (tapEnabled()) {
+        return { doubleBtn: 1, tripleBtn: 0, singleBtn: doubleTapOnly ? 0 : 1 };
+      }
+      return null;
+    }
+
     function rightDragEnabled() {
       if (typeof rightDragOpt === "function") return !!rightDragOpt();
       return !!rightDragOpt;
+    }
+
+    function clearTapTimer() {
+      if (tapTimer) {
+        clearTimeout(tapTimer);
+        tapTimer = null;
+      }
+    }
+
+    function showPadFeedback(label) {
+      var fb = el.querySelector ? el.querySelector(".pad-feedback") : null;
+      if (!fb) return;
+      fb.textContent = label;
+      fb.classList.remove("hidden");
+      fb.classList.add("show");
+      if (feedbackTimer) clearTimeout(feedbackTimer);
+      feedbackTimer = setTimeout(function () {
+        fb.classList.remove("show");
+        fb.classList.add("hidden");
+        feedbackTimer = null;
+      }, 550);
     }
 
     function flushMove() {
@@ -854,13 +892,22 @@
       }, CLICK_HOLD_MS);
     }
 
-    padResetters.push(function () {activeId=null;accumX=0;accumY=0;lastTapTs=0;multiTouch=false;});
+    padResetters.push(function () {
+      activeId = null;
+      accumX = 0;
+      accumY = 0;
+      dragActive = false;
+      multiTouch = false;
+      tapCount = 0;
+      clearTapTimer();
+    });
+
     el.addEventListener("touchstart", function (e) {
       e.preventDefault();
       if (activeId === null && e.changedTouches.length > 0) {
         var t = e.changedTouches[0];
         activeId = t.identifier;
-        if (rightDragEnabled()) send({type:"camera_drag",active:true});
+        dragActive = false;
         lastX = t.clientX;
         lastY = t.clientY;
         movedPx = 0;
@@ -880,8 +927,18 @@
           lastX = t.clientX;
           lastY = t.clientY;
           movedPx += Math.abs(rawDx) + Math.abs(rawDy);
+          var useRightDrag = rightDragEnabled();
+          if (useRightDrag) {
+            if (!dragActive && movedPx >= DRAG_THRESHOLD_PX) {
+              dragActive = true;
+              clearTapTimer();
+              tapCount = 0;
+              send({ type: "camera_drag", active: true });
+            }
+            if (!dragActive) break;
+          }
           var m = mapDelta(rawDx, rawDy);
-          var gain = rightDragEnabled() ? cameraGain : 1;
+          var gain = useRightDrag ? cameraGain : 1;
           accumX += m.dx * sensitivity * gain;
           accumY += m.dy * sensitivity * gain;
           if (Math.abs(accumX) >= 1 || Math.abs(accumY) >= 1) scheduleFlush();
@@ -894,26 +951,69 @@
       for (var i = 0; i < e.changedTouches.length; i++) {
         if (e.changedTouches[i].identifier === activeId) {
           activeId = null;
-          flushMove(); // manda o resíduo antes do clique
-          if (rightDragEnabled()) send({type:"camera_drag",active:false});
-          if (e.type === "touchcancel") {multiTouch=false; lastTapTs=0; break;}
+          if (dragActive) {
+            flushMove();
+            send({ type: "camera_drag", active: false });
+            dragActive = false;
+            tapCount = 0;
+            clearTapTimer();
+            multiTouch = false;
+            break;
+          }
+          if (!rightDragEnabled()) {
+            flushMove(); // manda o resíduo antes do clique
+          } else {
+            accumX = 0;
+            accumY = 0;
+          }
+          if (e.type === "touchcancel") {
+            multiTouch = false;
+            tapCount = 0;
+            clearTapTimer();
+            break;
+          }
           if (multiTouch) {
-            if (movedPx < 10 && twoFingerRightClick) click(3);
-            lastTapTs = 0;
-          } else if (movedPx < 10 && tapEnabled()) {
-            if (doubleTapOnly) {
-              var nowTs = Date.now();
-              if (nowTs - lastTapTs <= DOUBLE_TAP_MS) {
-                lastTapTs = 0;
-                click(1);
-              } else {
-                lastTapTs = nowTs;
-              }
-            } else {
-              click(1);
+            if (movedPx < 10 && twoFingerRightClick) {
+              click(3);
+              showPadFeedback("Clique Dir");
             }
-          } else if (movedPx >= 10) {
-            lastTapTs = 0;
+            tapCount = 0;
+            clearTapTimer();
+          } else if (movedPx < 10) {
+            var cfg = getTapButtons();
+            if (cfg) {
+              if (cfg.singleBtn) {
+                click(cfg.singleBtn);
+                showPadFeedback(cfg.singleBtn === 3 ? "Clique Dir" : "Clique Esq");
+              } else {
+                clearTapTimer();
+                tapCount += 1;
+                if (cfg.tripleBtn && tapCount >= 3) {
+                  tapCount = 0;
+                  click(cfg.tripleBtn);
+                  showPadFeedback(cfg.tripleBtn === 3 ? "Clique Dir" : "Clique Esq");
+                } else if (!cfg.tripleBtn && cfg.doubleBtn && tapCount >= 2) {
+                  tapCount = 0;
+                  click(cfg.doubleBtn);
+                  showPadFeedback(cfg.doubleBtn === 3 ? "Clique Dir" : "Clique Esq");
+                } else {
+                  (function (expectedCfg) {
+                    tapTimer = setTimeout(function () {
+                      var count = tapCount;
+                      tapCount = 0;
+                      tapTimer = null;
+                      if (count === 2 && expectedCfg.doubleBtn) {
+                        click(expectedCfg.doubleBtn);
+                        showPadFeedback(expectedCfg.doubleBtn === 3 ? "Clique Dir" : "Clique Esq");
+                      }
+                    }, MULTI_TAP_MS);
+                  })(cfg);
+                }
+              }
+            }
+          } else {
+            tapCount = 0;
+            clearTapTimer();
           }
           multiTouch = false;
           break;
@@ -925,12 +1025,16 @@
   }
 
   // Pad de câmera (lado direito do gamepad):
-  // - Perfil Roblox 3D (wasd): arrasta segurando botão direito (girar câmera 3D)
-  // - Perfil Poki: cursor livre + duplo toque para clicar
+  // - Perfil Roblox 3D (wasd): arrasta = girar câmera 3D, 2 toques = botão direito, 3 toques = botão esquerdo
+  // - Perfil Poki: cursor livre + duplo toque para clicar esquerdo
   bindTrackpad(cameraPad, {
     sensitivity: 1.6,
-    tapClick: function () { return !!(currentProfile && currentProfile.tapToClick); },
-    doubleTapOnly: true,
+    tapButtons: function () {
+      if (!currentProfile) return null;
+      if (currentProfile.id === "wasd") return { doubleBtn: 3, tripleBtn: 1 };
+      if (currentProfile.tapToClick) return { doubleBtn: 1, tripleBtn: 0 };
+      return null;
+    },
     rightDrag: function () { return !!(currentProfile && currentProfile.id === "wasd"); },
     twoFingerRight: false
   });
@@ -939,8 +1043,7 @@
   // só clica esquerdo com DUPLO TOQUE (2 toques rápidos) ou botões Esq/Dir.
   bindTrackpad(touchPad, {
     sensitivity: 1.4,
-    tapClick: true,
-    doubleTapOnly: true,
+    tapButtons: { doubleBtn: 1, tripleBtn: 0 },
     rightDrag: false,
     twoFingerRight: true
   });
