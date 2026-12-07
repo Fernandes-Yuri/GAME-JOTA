@@ -120,8 +120,9 @@ type VoiceAssistant struct {
 	server *ControllerServer
 	client *http.Client
 
-	mu      sync.Mutex
-	history []chatMessage
+	mu       sync.Mutex
+	history  []chatMessage
+	ttsCache map[string][]byte
 
 	// Injectable hooks for unit tests
 	transcribeFn func(audio []byte, filename string) (string, error)
@@ -133,9 +134,10 @@ type VoiceAssistant struct {
 
 func NewVoiceAssistant(cfg VoiceConfig, server *ControllerServer) *VoiceAssistant {
 	va := &VoiceAssistant{
-		cfg:    cfg,
-		server: server,
-		client: &http.Client{Timeout: 25 * time.Second},
+		cfg:      cfg,
+		server:   server,
+		client:   &http.Client{Timeout: 25 * time.Second},
+		ttsCache: make(map[string][]byte),
 	}
 	va.transcribeFn = va.groqTranscribe
 	va.llmFn = va.callLLMWithFallback
@@ -250,6 +252,14 @@ func voiceToolDefinitions() []map[string]any {
 			"function": map[string]any{
 				"name":        "get_pc_status",
 				"description": "Consulta qual janela/jogo está aberto agora no PC da TV.",
+				"parameters":  map[string]any{"type": "object", "properties": map[string]any{}},
+			},
+		},
+		{
+			"type": "function",
+			"function": map[string]any{
+				"name":        "pause_assistant",
+				"description": "Coloca a assistente Íris em modo espera/silêncio até o usuário chamar por Íris novamente.",
 				"parameters":  map[string]any{"type": "object", "properties": map[string]any{}},
 			},
 		},
@@ -461,6 +471,9 @@ func (va *VoiceAssistant) executeTool(tc toolCall) (string, string) {
 		})
 		return string(b), "get_pc_status"
 
+	case "pause_assistant":
+		return `{"ok":true,"mode":"sleep"}`, "voice_sleep"
+
 	case "system_power":
 		action, _ := args["action"].(string)
 		confirmed, _ := args["confirmed"].(bool)
@@ -484,7 +497,25 @@ func (va *VoiceAssistant) speakAsync(text string) (string, int) {
 	if text == "" {
 		return "none", 0
 	}
-	mp3, err := va.ttsSynthFn(text, va.cfg.VoiceName)
+	cacheKey := va.cfg.VoiceName + "|" + text
+	va.mu.Lock()
+	cached, ok := va.ttsCache[cacheKey]
+	va.mu.Unlock()
+
+	var mp3 []byte
+	var err error
+	if ok && len(cached) > 0 {
+		mp3 = cached
+	} else {
+		mp3, err = va.ttsSynthFn(text, va.cfg.VoiceName)
+		if err == nil && len(mp3) > 0 && len(text) <= 90 {
+			va.mu.Lock()
+			if len(va.ttsCache) < 32 {
+				va.ttsCache[cacheKey] = mp3
+			}
+			va.mu.Unlock()
+		}
+	}
 	if err == nil && len(mp3) > 0 {
 		// Edge TTS output is 48 kbps CBR (~6000 bytes/sec)
 		durMs := (len(mp3) * 1000) / 6000
@@ -591,6 +622,12 @@ func (va *VoiceAssistant) ProcessText(userText string, speak bool) (VoiceResult,
 	if speak {
 		ttsEngine, durMs = va.speakAsync(reply)
 	}
+	voiceMode := ""
+	for _, a := range actions {
+		if a == "voice_sleep" {
+			voiceMode = "sleep"
+		}
+	}
 	return VoiceResult{
 		Transcript: userText,
 		Reply:      reply,
@@ -598,39 +635,170 @@ func (va *VoiceAssistant) ProcessText(userText string, speak bool) (VoiceResult,
 		Provider:   provider,
 		TTS:        ttsEngine,
 		DurationMs: durMs,
+		VoiceMode:  voiceMode,
 	}, nil
 }
 
-func isSleepPhrase(lower string) bool {
+func normalizePT(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	replacer := strings.NewReplacer(
+		"á", "a", "à", "a", "â", "a", "ã", "a",
+		"é", "e", "ê", "e",
+		"í", "i",
+		"ó", "o", "ô", "o", "õ", "o",
+		"ú", "u",
+		"ç", "c",
+		",", " ", ".", " ", "!", " ", "?", " ", ";", " ", ":", " ",
+	)
+	s = replacer.Replace(s)
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func isSleepPhrase(norm string) bool {
 	for _, p := range []string{
-		"pausa", "pausar", "pode pausar", "fica quieta", "fique quieta",
-		"silêncio", "silencio", "dorme", "dormir", "modo espera", "espera aí", "espera ai",
+		"pausa", "pausar", "pode pausar", "para de ouvir", "pare de ouvir",
+		"para de escutar", "fica quieta", "fique quieta", "silencio",
+		"dorme", "dormir", "descansa", "descansar", "modo espera",
+		"espera ai", "tchau iris", "ate logo", "cala a boca", "pode parar",
+		"nao precisa ouvir", "chega iris",
 	} {
-		if strings.Contains(lower, p) {
+		if strings.Contains(norm, p) {
+			return true
+		}
+	}
+	return norm == "chega" || norm == "para" || norm == "tchau"
+}
+
+func isStopMicPhrase(norm string) bool {
+	for _, p := range []string{
+		"desliga o microfone", "desligar microfone", "desativa o microfone",
+		"desativar microfone", "desliga a voz", "fechar microfone",
+	} {
+		if strings.Contains(norm, p) {
 			return true
 		}
 	}
 	return false
 }
 
-func isStopMicPhrase(lower string) bool {
-	for _, p := range []string{
-		"desliga o microfone", "desligar microfone", "desativa o microfone", "desativar microfone", "desliga a voz",
-	} {
-		if strings.Contains(lower, p) {
+func hasWakeWord(norm string) bool {
+	for _, w := range []string{"iris", "ires"} {
+		if strings.Contains(norm, w) {
 			return true
 		}
 	}
 	return false
 }
 
-func hasWakeWord(lower string) bool {
-	for _, w := range []string{"íris", "iris", "íres", "ires"} {
-		if strings.Contains(lower, w) {
-			return true
+func (va *VoiceAssistant) localReply(transcript, reply, voiceMode string, actions []string, speak bool) VoiceResult {
+	ttsEngine, durMs := "muted", 0
+	if speak && reply != "" {
+		ttsEngine, durMs = va.speakAsync(reply)
+	}
+	return VoiceResult{
+		Transcript: transcript,
+		Reply:      reply,
+		Actions:    actions,
+		Provider:   "local-fast",
+		TTS:        ttsEngine,
+		DurationMs: durMs,
+		VoiceMode:  voiceMode,
+	}
+}
+
+// tryLocalCommand handles frequent console commands locally without calling the LLM.
+func (va *VoiceAssistant) tryLocalCommand(transcript, norm string, speak bool) (VoiceResult, bool) {
+	if isStopMicPhrase(norm) {
+		return va.localReply(transcript, "Microfone desligado!", "stop", []string{"voice_stop"}, speak), true
+	}
+	if isSleepPhrase(norm) {
+		return va.localReply(transcript, "Beleza, fiquei em espera. É só chamar Íris quando precisar!", "sleep", []string{"voice_sleep"}, speak), true
+	}
+	// Quick greetings (only when short, no extra question)
+	for _, g := range []string{"oi iris", "ola iris", "e ai iris", "bom dia iris", "boa tarde iris", "boa noite iris", "acorda iris", "iris"} {
+		if norm == g {
+			return va.localReply(transcript, "Oi! Tô aqui, o que vamos jogar?", "wake", []string{}, speak), true
 		}
 	}
-	return false
+	// Compound or long multi-intent sentences go to the LLM for multi-tool calling
+	if len(strings.Fields(norm)) > 5 || strings.Contains(" "+norm+" ", " e ") {
+		return VoiceResult{}, false
+	}
+	// Launch Roblox
+	for _, p := range []string{"abre o roblox", "abrir o roblox", "abrir roblox", "abre roblox", "inicia o roblox", "iniciar roblox", "jogar roblox"} {
+		if strings.Contains(norm, p) {
+			if err := va.server.injector.Launch("roblox"); err != nil {
+				return va.localReply(transcript, "Não consegui abrir o Roblox agora.", "", []string{}, speak), true
+			}
+			return va.localReply(transcript, "Abrindo o Roblox!", "", []string{"launch_app:roblox"}, speak), true
+		}
+	}
+	// Launch Poki
+	for _, p := range []string{"abre o poki", "abrir o poki", "abrir poki", "abre poki"} {
+		if strings.Contains(norm, p) {
+			if err := va.server.injector.Launch("browser_poki"); err != nil {
+				return va.localReply(transcript, "Não consegui abrir o Poki agora.", "", []string{}, speak), true
+			}
+			return va.localReply(transcript, "Abrindo o Poki!", "", []string{"launch_app:browser_poki"}, speak), true
+		}
+	}
+	// Fullscreen
+	for _, p := range []string{"tela cheia", "fullscreen", "maximiza a tela", "maximizar tela"} {
+		if strings.Contains(norm, p) {
+			va.server.handlePayload(map[string]any{"type": "fullscreen"})
+			return va.localReply(transcript, "Prontinho, tela cheia!", "", []string{"set_fullscreen"}, speak), true
+		}
+	}
+	// Volume controls
+	for _, p := range []string{"aumenta o volume", "aumentar volume", "sobe o volume", "mais alto", "aumenta o som"} {
+		if strings.Contains(norm, p) {
+			for i := 0; i < 4; i++ {
+				va.server.tap("VolUp")
+			}
+			return va.localReply(transcript, "Aumentei o volume!", "", []string{"volume_up"}, speak), true
+		}
+	}
+	for _, p := range []string{"abaixa o volume", "abaixar volume", "diminui o volume", "diminuir volume", "mais baixo", "abaixa o som"} {
+		if strings.Contains(norm, p) {
+			for i := 0; i < 4; i++ {
+				va.server.tap("VolDown")
+			}
+			return va.localReply(transcript, "Abaixei o volume!", "", []string{"volume_down"}, speak), true
+		}
+	}
+	for _, p := range []string{"deixa mudo", "fica mudo", "tira o som", "tirar o som", "mutar", "muta a tv"} {
+		if strings.Contains(norm, p) {
+			va.server.tap("VolMute")
+			return va.localReply(transcript, "Som alternado!", "", []string{"volume_mute"}, speak), true
+		}
+	}
+	// Control mode switching
+	for _, p := range []string{"modo windows", "modo mouse", "navegar no windows"} {
+		if strings.Contains(norm, p) {
+			va.server.BroadcastJSON(map[string]any{"type": "control_override", "mode": "mouse"})
+			return va.localReply(transcript, "Modo Windows ativado!", "", []string{"switch_mode:mouse"}, speak), true
+		}
+	}
+	for _, p := range []string{"modo roblox", "modo controle", "modo jogo"} {
+		if strings.Contains(norm, p) {
+			va.server.BroadcastJSON(map[string]any{"type": "control_override", "mode": "gamepad", "profile": "wasd"})
+			return va.localReply(transcript, "Modo Roblox ativado!", "", []string{"switch_mode:gamepad"}, speak), true
+		}
+	}
+	for _, p := range []string{"modo console", "modo playstation"} {
+		if strings.Contains(norm, p) {
+			va.server.BroadcastJSON(map[string]any{"type": "control_override", "mode": "gamepad", "profile": "console"})
+			return va.localReply(transcript, "Modo Console ativado!", "", []string{"switch_mode:gamepad"}, speak), true
+		}
+	}
+	// Close game
+	for _, p := range []string{"fecha o jogo", "fechar jogo", "fechar o jogo", "fecha a janela"} {
+		if strings.Contains(norm, p) {
+			_ = va.server.injector.System("close_app")
+			return va.localReply(transcript, "Fechei o jogo!", "", []string{"close_current_app"}, speak), true
+		}
+	}
+	return VoiceResult{}, false
 }
 
 func (va *VoiceAssistant) ProcessAudio(audio []byte, filename string, speak bool) (VoiceResult, error) {
@@ -645,8 +813,8 @@ func (va *VoiceAssistant) ProcessAudioWithMode(audio []byte, filename string, sp
 	if err != nil {
 		return VoiceResult{}, err
 	}
-	lower := strings.ToLower(strings.TrimSpace(transcript))
-	if lower == "" {
+	norm := normalizePT(transcript)
+	if norm == "" {
 		return VoiceResult{
 			Transcript: "",
 			Reply:      "",
@@ -657,7 +825,7 @@ func (va *VoiceAssistant) ProcessAudioWithMode(audio []byte, filename string, sp
 	}
 
 	if standby {
-		if !hasWakeWord(lower) {
+		if !hasWakeWord(norm) {
 			return VoiceResult{
 				Transcript: "",
 				Reply:      "",
@@ -666,6 +834,12 @@ func (va *VoiceAssistant) ProcessAudioWithMode(audio []byte, filename string, sp
 				TTS:        "none",
 				VoiceMode:  "sleep",
 			}, nil
+		}
+		if res, ok := va.tryLocalCommand(transcript, norm, speak); ok {
+			if res.VoiceMode == "" {
+				res.VoiceMode = "wake"
+			}
+			return res, nil
 		}
 		res, err := va.ProcessText(transcript, speak)
 		if err != nil {
@@ -677,39 +851,8 @@ func (va *VoiceAssistant) ProcessAudioWithMode(audio []byte, filename string, sp
 		return res, nil
 	}
 
-	if isStopMicPhrase(lower) {
-		reply := "Microfone desligado!"
-		ttsEngine, durMs := "muted", 0
-		if speak {
-			ttsEngine, durMs = va.speakAsync(reply)
-		}
-		return VoiceResult{
-			Transcript: transcript,
-			Reply:      reply,
-			Actions:    []string{"voice_stop"},
-			Provider:   "local-voice-cmd",
-			TTS:        ttsEngine,
-			DurationMs: durMs,
-			VoiceMode:  "stop",
-		}, nil
+	if res, ok := va.tryLocalCommand(transcript, norm, speak); ok {
+		return res, nil
 	}
-
-	if isSleepPhrase(lower) {
-		reply := "Beleza, fiquei em espera. É só chamar Íris quando precisar!"
-		ttsEngine, durMs := "muted", 0
-		if speak {
-			ttsEngine, durMs = va.speakAsync(reply)
-		}
-		return VoiceResult{
-			Transcript: transcript,
-			Reply:      reply,
-			Actions:    []string{"voice_sleep"},
-			Provider:   "local-voice-cmd",
-			TTS:        ttsEngine,
-			DurationMs: durMs,
-			VoiceMode:  "sleep",
-		}, nil
-	}
-
 	return va.ProcessText(transcript, speak)
 }

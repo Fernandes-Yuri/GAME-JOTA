@@ -168,3 +168,55 @@ func TestVoicePowerRequiresConfirmationAndSAPIFallback(t *testing.T) {
 		t.Fatalf("expected sapiFn to be called")
 	}
 }
+
+func TestLocalFastPathAndTTSCache(t *testing.T) {
+	mock := NewInputInjector().(*MockInputInjector)
+	srv := NewControllerServer(mock, "tok", true)
+	va := NewVoiceAssistant(VoiceConfig{GroqAPIKey: "fake", VoiceName: "pt-BR-FranciscaNeural"}, srv)
+
+	// LLM must NOT be called for local fast-path commands
+	va.llmFn = func(messages []chatMessage) (chatMessage, string, error) {
+		t.Fatalf("LLM should not be called on local fast-path")
+		return chatMessage{}, "", nil
+	}
+	ttsCalls := 0
+	va.ttsSynthFn = func(text, voice string) ([]byte, error) {
+		ttsCalls++
+		return []byte("MP3_DATA_CACHED"), nil
+	}
+	va.playMP3Fn = func(mp3 []byte) error { return nil }
+
+	// 1) Sleep command with accents/punctuation
+	va.transcribeFn = func(audio []byte, filename string) (string, error) {
+		return "Íris, para de ouvir!", nil
+	}
+	res, err := va.ProcessAudioWithMode([]byte("wav"), "v.wav", true, false)
+	if err != nil || res.Provider != "local-fast" || res.VoiceMode != "sleep" {
+		t.Fatalf("expected local sleep fast-path, got %#v err=%v", res, err)
+	}
+
+	// 2) Standby ignores speech without "Íris"
+	va.transcribeFn = func(audio []byte, filename string) (string, error) {
+		return "olha esse gol no jogo", nil
+	}
+	res, err = va.ProcessAudioWithMode([]byte("wav"), "v.wav", true, true)
+	if err != nil || res.Provider != "standby-ignored" || res.VoiceMode != "sleep" {
+		t.Fatalf("expected standby ignore, got %#v err=%v", res, err)
+	}
+
+	// 3) Standby wakes on "Íris, abre o Roblox!" and uses fast-path without LLM
+	va.transcribeFn = func(audio []byte, filename string) (string, error) {
+		return "Íris, abre o Roblox!", nil
+	}
+	res, err = va.ProcessAudioWithMode([]byte("wav"), "v.wav", true, true)
+	if err != nil || res.Provider != "local-fast" || res.VoiceMode != "wake" {
+		t.Fatalf("expected wake + local launch, got %#v err=%v", res, err)
+	}
+
+	// 4) Second identical reply hits TTS RAM cache (no extra Edge TTS call)
+	before := ttsCalls
+	_, _ = va.ProcessAudioWithMode([]byte("wav"), "v.wav", true, true)
+	if ttsCalls != before {
+		t.Fatalf("expected TTS cache hit, calls went from %d to %d", before, ttsCalls)
+	}
+}
