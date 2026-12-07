@@ -568,3 +568,26 @@ html, body {
 
 .zone-right {position:relative;}
 .sofa-bar {width:100%;}
+
+/* Assistente de Voz Push-to-Talk (FranciscaNeural) */
+.voice-btn { background: #1e2d5a; border-color: #60a5fa; min-width: 34px; }
+.voice-btn.recording { background: #dc2626 !important; border-color: #fca5a5 !important; box-shadow: 0 0 12px rgba(220, 38, 38, 0.85); }
+.voice-btn.thinking { background: #4f46e5 !important; border-color: #a5b4fc !important; }
+.voice-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  max-width: 88vw;
+  background: rgba(9, 14, 29, 0.92);
+  border: 1px solid #60a5fa;
+  color: #f8fafc;
+  padding: 8px 14px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 600;
+  z-index: 40;
+  pointer-events: none;
+  text-align: center;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+}

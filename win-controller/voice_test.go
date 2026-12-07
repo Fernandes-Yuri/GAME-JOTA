@@ -1,0 +1,170 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestGenerateSecMSGECAndLocalTLS(t *testing.T) {
+	gec := generateSecMSGEC(time.Unix(1733550000, 0).UTC())
+	// v2 format: "<16 hex>-<64 hex>" = 81 chars
+	if len(gec) != 81 || gec[16] != '-' || gec != strings.ToUpper(gec) {
+		t.Fatalf("unexpected Sec-MS-GEC v2: %q (len=%d)", gec, len(gec))
+	}
+
+	dir := t.TempDir()
+	bundle, err := ensureLocalTLS(dir, "192.168.1.2")
+	if err != nil {
+		t.Fatalf("ensureLocalTLS failed: %v", err)
+	}
+	if !bytes.Contains(bundle.CACertPEM, []byte("BEGIN CERTIFICATE")) {
+		t.Fatalf("invalid CA PEM")
+	}
+
+	// Second call must reuse existing CA
+	bundle2, err := ensureLocalTLS(dir, "192.168.1.2")
+	if err != nil {
+		t.Fatalf("ensureLocalTLS reuse failed: %v", err)
+	}
+	if !bytes.Equal(bundle.CACertPEM, bundle2.CACertPEM) {
+		t.Fatalf("expected CA cert to be reused across restarts")
+	}
+}
+
+func TestVoiceAssistantToolCallingAndEndpoints(t *testing.T) {
+	mock := NewInputInjector().(*MockInputInjector)
+	srv := NewControllerServer(mock, "secret-token", true)
+	srv.caCertPEM = []byte("-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----\n")
+
+	va := NewVoiceAssistant(VoiceConfig{
+		GroqAPIKey: "fake-groq",
+		VoiceName:  "pt-BR-FranciscaNeural",
+		HTTPSPort:  8788,
+	}, srv)
+
+	va.transcribeFn = func(audio []byte, filename string) (string, error) {
+		if len(audio) == 0 {
+			return "", errors.New("empty")
+		}
+		return "abre o roblox e aumenta o volume", nil
+	}
+
+	callCount := 0
+	va.llmFn = func(messages []chatMessage) (chatMessage, string, error) {
+		callCount++
+		if callCount == 1 {
+			tc1 := toolCall{ID: "tc1", Type: "function"}
+			tc1.Function.Name = "launch_app"
+			tc1.Function.Arguments = `{"app_id":"roblox"}`
+			tc2 := toolCall{ID: "tc2", Type: "function"}
+			tc2.Function.Name = "set_volume"
+			tc2.Function.Arguments = `{"action":"up","steps":2}`
+			return chatMessage{Role: "assistant", ToolCalls: []toolCall{tc1, tc2}}, "groq", nil
+		}
+		return chatMessage{Role: "assistant", Content: "Prontinho, abri o Roblox e subi o volume!"}, "groq", nil
+	}
+
+	spokenCh := make(chan int, 1)
+	va.ttsSynthFn = func(text, voice string) ([]byte, error) {
+		if voice != "pt-BR-FranciscaNeural" {
+			t.Errorf("expected pt-BR-FranciscaNeural, got %s", voice)
+		}
+		return []byte("FAKE_MP3_BYTES"), nil
+	}
+	va.playMP3Fn = func(mp3 []byte) error {
+		spokenCh <- len(mp3)
+		return nil
+	}
+	srv.voice = va
+
+	// 1) GET /ca.crt works without token
+	req := httptest.NewRequest("GET", "/ca.crt", nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "BEGIN CERTIFICATE") {
+		t.Fatalf("unexpected /ca.crt response: %d", rec.Code)
+	}
+
+	// 2) GET /api/voice/status requires token
+	req = httptest.NewRequest("GET", "/api/voice/status", nil)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token, got %d", rec.Code)
+	}
+
+	req = httptest.NewRequest("GET", "/api/voice/status", nil)
+	req.Header.Set("Authorization", "Bearer secret-token")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "pt-BR-FranciscaNeural") {
+		t.Fatalf("unexpected /api/voice/status: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 3) POST /api/voice runs STT -> LLM tool calling -> Edge TTS playback
+	req = httptest.NewRequest("POST", "/api/voice", bytes.NewReader([]byte("FAKE_M4A_AUDIO")))
+	req.Header.Set("Authorization", "Bearer secret-token")
+	req.Header.Set("Content-Type", "audio/mp4")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/voice failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var res VoiceResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatalf("invalid json: %v", err)
+	}
+	if res.Transcript != "abre o roblox e aumenta o volume" || res.TTS != "edge" || len(res.Actions) != 2 {
+		t.Fatalf("unexpected voice result: %#v", res)
+	}
+	select {
+	case n := <-spokenCh:
+		if n != len("FAKE_MP3_BYTES") {
+			t.Fatalf("unexpected mp3 len %d", n)
+		}
+	case <-time.After(time.Second):
+		t.Fatalf("expected playMP3Fn to be called asynchronously")
+	}
+}
+
+func TestVoicePowerRequiresConfirmationAndSAPIFallback(t *testing.T) {
+	mock := NewInputInjector().(*MockInputInjector)
+	srv := NewControllerServer(mock, "tok", true)
+	va := NewVoiceAssistant(VoiceConfig{DeepSeekAPIKey: "fake-ds", VoiceName: "pt-BR-FranciscaNeural"}, srv)
+
+	tc := toolCall{ID: "p1", Type: "function"}
+	tc.Function.Name = "system_power"
+	tc.Function.Arguments = `{"action":"shutdown","confirmed":false}`
+
+	out, label := va.executeTool(tc)
+	if label != "power_needs_confirm" || !strings.Contains(out, "needs_confirmation") {
+		t.Fatalf("expected shutdown without confirmed=true to require confirmation, got %s %s", label, out)
+	}
+
+	sapiCalled := make(chan string, 1)
+	va.ttsSynthFn = func(text, voice string) ([]byte, error) {
+		return nil, errors.New("offline")
+	}
+	va.sapiFn = func(text string) error {
+		sapiCalled <- text
+		return nil
+	}
+	engine := va.speakAsync("Teste offline")
+	if engine != "sapi" {
+		t.Fatalf("expected sapi fallback, got %s", engine)
+	}
+	select {
+	case txt := <-sapiCalled:
+		if txt != "Teste offline" {
+			t.Fatalf("unexpected sapi text: %q", txt)
+		}
+	case <-time.After(time.Second):
+		t.Fatalf("expected sapiFn to be called")
+	}
+}

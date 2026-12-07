@@ -597,6 +597,23 @@
         var msg = JSON.parse(ev.data);
         if (msg.type === "context") {
           applyContext(msg);
+        } else if (msg.type === "control_override") {
+          if (msg.profile && findProfile(msg.profile)) {
+            setProfile(msg.profile);
+          }
+          if (msg.mode === "games") {
+            gamesOpen = true;
+            if (gamesView) gamesView.classList.remove("hidden");
+            showMode(isMouseMode);
+          } else if (msg.mode === "mouse") {
+            gamesOpen = false;
+            if (gamesView) gamesView.classList.add("hidden");
+            showMode(true);
+          } else if (msg.mode === "gamepad") {
+            gamesOpen = false;
+            if (gamesView) gamesView.classList.add("hidden");
+            showMode(false);
+          }
         } else if (msg.type === "pong" && msg.ts) {
           var rtt = Date.now() - msg.ts;
           if (rttText) rttText.textContent = rtt + " ms";
@@ -1115,6 +1132,175 @@
       clearTimeout(timer);armed=false;btn.textContent=label;api("/api/system",{action:action});
     });
   })(systems[si]);
+  // -------------------------------------------------------------------
+  // Assistente de Voz Push-to-Talk (FranciscaNeural na TV)
+  // -------------------------------------------------------------------
+  var voiceBtn = document.getElementById("voiceBtn");
+  var voiceToast = document.getElementById("voiceToast");
+  var voiceToastTimer = null;
+  var mediaRecorder = null;
+  var mediaStream = null;
+  var voiceChunks = [];
+  var voiceRecording = false;
+  var voiceBusy = false;
+
+  function showVoiceToast(text, durationMs) {
+    if (!voiceToast) return;
+    voiceToast.textContent = text;
+    voiceToast.classList.remove("hidden");
+    clearTimeout(voiceToastTimer);
+    if (durationMs && durationMs > 0) {
+      voiceToastTimer = setTimeout(function () {
+        voiceToast.classList.add("hidden");
+      }, durationMs);
+    }
+  }
+
+  function sendVoiceText(text) {
+    if (!text || voiceBusy) return;
+    voiceBusy = true;
+    if (voiceBtn) voiceBtn.classList.add("thinking");
+    showVoiceToast("🤖 Francisca pensando...", 15000);
+    var xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/voice/text", true);
+    xhr.setRequestHeader("Authorization", "Bearer " + token);
+    xhr.setRequestHeader("Content-Type", "application/json");
+    xhr.timeout = 25000;
+    xhr.onload = function () {
+      voiceBusy = false;
+      if (voiceBtn) voiceBtn.classList.remove("thinking");
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          var res = JSON.parse(xhr.responseText);
+          showVoiceToast("🗣️ " + (res.reply || "Pronto!"), 4500);
+        } catch (e) {
+          showVoiceToast("🗣️ Pronto!", 3000);
+        }
+      } else {
+        showVoiceToast("Erro na voz: " + (xhr.responseText || xhr.status), 4000);
+      }
+    };
+    xhr.onerror = xhr.ontimeout = function () {
+      voiceBusy = false;
+      if (voiceBtn) voiceBtn.classList.remove("thinking");
+      showVoiceToast("Sem resposta do assistente no PC.", 3500);
+    };
+    xhr.send(JSON.stringify({ text: text, speak: true }));
+  }
+
+  function sendVoiceAudio(blob, mimeType) {
+    if (!blob || !blob.size || voiceBusy) return;
+    voiceBusy = true;
+    if (voiceBtn) voiceBtn.classList.add("thinking");
+    showVoiceToast("🤖 Francisca ouvindo e pensando...", 20000);
+    var xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/voice", true);
+    xhr.setRequestHeader("Authorization", "Bearer " + token);
+    xhr.setRequestHeader("Content-Type", mimeType || "audio/mp4");
+    xhr.timeout = 30000;
+    xhr.onload = function () {
+      voiceBusy = false;
+      if (voiceBtn) voiceBtn.classList.remove("thinking");
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          var res = JSON.parse(xhr.responseText);
+          var prefix = res.transcript ? ("\"" + res.transcript + "\" → ") : "";
+          showVoiceToast("🗣️ " + prefix + (res.reply || "Pronto!"), 5000);
+        } catch (e) {
+          showVoiceToast("🗣️ Pronto!", 3000);
+        }
+      } else {
+        showVoiceToast("Erro na voz: " + (xhr.responseText || xhr.status), 4000);
+      }
+    };
+    xhr.onerror = xhr.ontimeout = function () {
+      voiceBusy = false;
+      if (voiceBtn) voiceBtn.classList.remove("thinking");
+      showVoiceToast("Falha ao enviar áudio para o PC.", 3500);
+    };
+    xhr.send(blob);
+  }
+
+  function pickVoiceMime() {
+    if (!window.MediaRecorder || !window.MediaRecorder.isTypeSupported) return "";
+    var candidates = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm"];
+    for (var i = 0; i < candidates.length; i++) {
+      if (window.MediaRecorder.isTypeSupported(candidates[i])) return candidates[i];
+    }
+    return "";
+  }
+
+  function startPushToTalk(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    if (voiceRecording || voiceBusy) return;
+    var canMic = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
+    if (!canMic) {
+      var typed = window.prompt(
+        "Fale pelo microfone do teclado ou digite para a Francisca (para segurar 🎤 direto, abra https://" + window.location.hostname + ":8788/):"
+      );
+      if (typed && typed.replace(/\s+/g, "")) sendVoiceText(typed);
+      return;
+    }
+    voiceRecording = true;
+    voiceChunks = [];
+    if (voiceBtn) voiceBtn.classList.add("recording");
+    showVoiceToast("🎤 Segure e fale...", 15000);
+
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+      if (!voiceRecording) {
+        try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (err) {}
+        return;
+      }
+      mediaStream = stream;
+      var mime = pickVoiceMime();
+      var opts = mime ? { mimeType: mime } : undefined;
+      mediaRecorder = opts ? new window.MediaRecorder(stream, opts) : new window.MediaRecorder(stream);
+      mediaRecorder.ondataavailable = function (ev) {
+        if (ev.data && ev.data.size > 0) voiceChunks.push(ev.data);
+      };
+      mediaRecorder.onstop = function () {
+        var usedMime = (mediaRecorder && mediaRecorder.mimeType) || mime || "audio/mp4";
+        try {
+          if (mediaStream) mediaStream.getTracks().forEach(function (t) { t.stop(); });
+        } catch (err) {}
+        mediaStream = null;
+        mediaRecorder = null;
+        if (voiceChunks.length > 0) {
+          var blob = new Blob(voiceChunks, { type: usedMime });
+          voiceChunks = [];
+          sendVoiceAudio(blob, usedMime);
+        }
+      };
+      mediaRecorder.start();
+    }, function () {
+      voiceRecording = false;
+      if (voiceBtn) voiceBtn.classList.remove("recording");
+      showVoiceToast("Microfone bloqueado. Abra https://" + window.location.hostname + ":8788/", 5000);
+    });
+  }
+
+  function stopPushToTalk(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    if (!voiceRecording) return;
+    voiceRecording = false;
+    if (voiceBtn) voiceBtn.classList.remove("recording");
+    if (mediaRecorder && mediaRecorder.state === "recording") {
+      try { mediaRecorder.stop(); } catch (err) {}
+    } else if (mediaStream) {
+      try { mediaStream.getTracks().forEach(function (t) { t.stop(); }); } catch (err) {}
+      mediaStream = null;
+    }
+  }
+
+  if (voiceBtn) {
+    voiceBtn.addEventListener("touchstart", startPushToTalk, { passive: false });
+    voiceBtn.addEventListener("touchend", stopPushToTalk, { passive: false });
+    voiceBtn.addEventListener("touchcancel", stopPushToTalk, { passive: false });
+    voiceBtn.addEventListener("mousedown", startPushToTalk);
+    voiceBtn.addEventListener("mouseup", stopPushToTalk);
+    voiceBtn.addEventListener("mouseleave", stopPushToTalk);
+  }
+
   function resumeConnection() {
     if (!document.hidden && (!ws || ws.readyState !== 1 || Date.now() - lastReceived > 4000)) connectWS();
   }

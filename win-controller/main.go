@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"log"
 	"math"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -44,15 +45,34 @@ type InputInjector interface {
 	ReleaseAll()
 }
 
+type wsClient struct {
+	conn    net.Conn
+	writeMu sync.Mutex
+}
+
+func (c *wsClient) sendJSON(v any) error {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	_ = c.conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
+	return writeWSFrame(c.conn, 0x1, raw)
+}
+
 type ControllerServer struct {
 	injector        InputInjector
 	token           string
 	robloxRightDrag bool
 	startedAt       time.Time
 	staticHandler   http.Handler
+	voice           *VoiceAssistant
+	caCertPEM       []byte
 
 	mu             sync.Mutex
 	activeClients  int
+	wsClients      map[*wsClient]struct{}
 	dragTimer      *time.Timer
 	dragGeneration uint64
 }
@@ -62,18 +82,45 @@ func NewControllerServer(injector InputInjector, token string, robloxRightDrag b
 	if err != nil {
 		log.Fatalf("failed to load embedded pwa: %v", err)
 	}
-	return &ControllerServer{
+	s := &ControllerServer{
 		injector:        injector,
 		token:           token,
 		robloxRightDrag: robloxRightDrag,
 		startedAt:       time.Now(),
 		staticHandler:   http.FileServer(http.FS(sub)),
+		wsClients:       make(map[*wsClient]struct{}),
+	}
+	s.voice = NewVoiceAssistant(VoiceConfig{VoiceName: defaultEdgeVoice, HTTPSPort: 8788}, s)
+	return s
+}
+
+func (s *ControllerServer) BroadcastJSON(v any) {
+	s.mu.Lock()
+	clients := make([]*wsClient, 0, len(s.wsClients))
+	for c := range s.wsClients {
+		clients = append(clients, c)
+	}
+	s.mu.Unlock()
+	for _, c := range clients {
+		_ = c.sendJSON(v)
 	}
 }
 
 func (s *ControllerServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 	switch r.URL.Path {
+	case "/ca.crt":
+		if len(s.caCertPEM) == 0 {
+			http.Error(w, "CA certificate not available", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-x509-ca-cert")
+		w.Header().Set("Content-Disposition", `attachment; filename="game-jota-ca.crt"`)
+		_, _ = w.Write(s.caCertPEM)
+		return
+	case "/api/voice", "/api/voice/text", "/api/voice/status":
+		s.handleVoiceAPI(w, r)
+		return
 	case "/api/apps", "/api/launch", "/api/system":
 		s.handleAPI(w, r)
 		return
@@ -308,8 +355,10 @@ func (s *ControllerServer) handleWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	client := &wsClient{conn: conn}
 	s.mu.Lock()
 	s.activeClients++
+	s.wsClients[client] = struct{}{}
 	active := s.activeClients
 	s.mu.Unlock()
 	log.Printf("Controller connected from %s (active=%d)", r.RemoteAddr, active)
@@ -317,6 +366,7 @@ func (s *ControllerServer) handleWS(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		s.mu.Lock()
 		s.dragGeneration++
+		delete(s.wsClients, client)
 		if s.activeClients > 0 {
 			s.activeClients--
 		}
@@ -328,7 +378,6 @@ func (s *ControllerServer) handleWS(w http.ResponseWriter, r *http.Request) {
 		log.Printf("Controller disconnected from %s (released held keys)", r.RemoteAddr)
 	}()
 
-	var writeMu sync.Mutex
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
@@ -341,12 +390,7 @@ func (s *ControllerServer) handleWS(w http.ResponseWriter, r *http.Request) {
 			if first || ctx != previous {
 				first = false
 				previous = ctx
-				raw, _ := json.Marshal(ctx)
-				writeMu.Lock()
-				conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
-				err := writeWSFrame(conn, 1, raw)
-				writeMu.Unlock()
-				if err != nil {
+				if err := client.sendJSON(ctx); err != nil {
 					conn.Close()
 					return
 				}
@@ -368,10 +412,10 @@ func (s *ControllerServer) handleWS(w http.ResponseWriter, r *http.Request) {
 		case 0x8: // Close
 			return
 		case 0x9: // Ping
-			writeMu.Lock()
+			client.writeMu.Lock()
 			conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
 			err := writeWSFrame(conn, 0xA, data)
-			writeMu.Unlock()
+			client.writeMu.Unlock()
 			if err != nil {
 				return
 			}
@@ -381,24 +425,113 @@ func (s *ControllerServer) handleWS(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if reply := s.handlePayload(payload); reply != nil {
-				raw, err := json.Marshal(reply)
-				if err == nil {
-					writeMu.Lock()
-					conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
-					err := writeWSFrame(conn, 0x1, raw)
-					writeMu.Unlock()
-					if err != nil {
-						return
-					}
+				if err := client.sendJSON(reply); err != nil {
+					return
 				}
 			}
 		}
 	}
 }
 
+func (s *ControllerServer) authorizeRequest(r *http.Request) bool {
+	if s.token == "" {
+		return true
+	}
+	if r.Header.Get("Authorization") == "Bearer "+s.token {
+		return true
+	}
+	if r.URL.Query().Get("token") == s.token {
+		return true
+	}
+	return false
+}
+
+func (s *ControllerServer) handleVoiceAPI(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if !s.authorizeRequest(r) {
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if s.voice == nil {
+		http.Error(w, "Voice assistant unavailable", http.StatusServiceUnavailable)
+		return
+	}
+
+	switch r.URL.Path {
+	case "/api/voice/status":
+		if r.Method != "GET" {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(s.voice.StatusPayload())
+		return
+
+	case "/api/voice/text":
+		if r.Method != "POST" {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var body struct {
+			Text  string `json:"text"`
+			Speak *bool  `json:"speak"`
+		}
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+		if err := dec.Decode(&body); err != nil || strings.TrimSpace(body.Text) == "" {
+			http.Error(w, "Invalid JSON or empty text", http.StatusBadRequest)
+			return
+		}
+		speak := true
+		if body.Speak != nil {
+			speak = *body.Speak
+		}
+		res, err := s.voice.ProcessText(body.Text, speak)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(res)
+		return
+
+	case "/api/voice":
+		if r.Method != "POST" {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		audio, err := io.ReadAll(io.LimitReader(r.Body, 10<<20))
+		if err != nil || len(audio) == 0 {
+			http.Error(w, "Empty audio payload", http.StatusBadRequest)
+			return
+		}
+		ct := strings.ToLower(r.Header.Get("Content-Type"))
+		filename := "voice.m4a"
+		switch {
+		case strings.Contains(ct, "webm"):
+			filename = "voice.webm"
+		case strings.Contains(ct, "wav"):
+			filename = "voice.wav"
+		case strings.Contains(ct, "ogg"):
+			filename = "voice.ogg"
+		}
+		speak := r.URL.Query().Get("mute") != "1"
+		res, err := s.voice.ProcessAudio(audio, filename, speak)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(res)
+		return
+	}
+}
+
 func main() {
+	exePath, _ := os.Executable()
+	exeDir := filepath.Dir(exePath)
+
 	host := flag.String("host", "0.0.0.0", "Listen host")
-	port := flag.Int("port", 8787, "Listen port")
+	port := flag.Int("port", 8787, "HTTP listen port")
+	httpsPort := flag.Int("https-port", 8788, "HTTPS listen port for iOS mic Push-to-Talk (0 to disable)")
+	certDir := flag.String("cert-dir", filepath.Join(exeDir, "certs"), "Directory for local TLS CA/server certs")
+	voiceEnv := flag.String("voice-env", filepath.Join(exeDir, "voice.env"), "Path to voice.env with GROQ_API_KEY / DEEPSEEK_API_KEY")
 	token := flag.String("token", "", "Pairing token (random when omitted)")
 	robloxRightDrag := flag.Bool("roblox-right-drag", true, "Hold right mouse button while dragging camera pad")
 	flag.Parse()
@@ -437,8 +570,27 @@ func main() {
 	defer injector.ReleaseAll()
 
 	srv := NewControllerServer(injector, *token, *robloxRightDrag)
+	voiceCfg := loadVoiceConfig(*voiceEnv, *httpsPort)
+	srv.voice = NewVoiceAssistant(voiceCfg, srv)
+
+	if *httpsPort > 0 {
+		bundle, err := ensureLocalTLS(*certDir, "192.168.1.2")
+		if err != nil {
+			log.Printf("Local TLS setup failed (HTTPS disabled): %v", err)
+		} else {
+			srv.caCertPEM = bundle.CACertPEM
+			httpsAddr := fmt.Sprintf("%s:%d", *host, *httpsPort)
+			go func() {
+				log.Printf("GAME-JOTA HTTPS listening on https://%s/ (CA at /ca.crt)", httpsAddr)
+				if err := http.ListenAndServeTLS(httpsAddr, bundle.ServerCertPath, bundle.ServerKeyPath, srv); err != nil {
+					log.Printf("HTTPS server error: %v", err)
+				}
+			}()
+		}
+	}
+
 	addr := fmt.Sprintf("%s:%d", *host, *port)
-	log.Printf("GAME-JOTA Windows Controller listening on http://%s/ (roblox_right_drag=%v)", addr, *robloxRightDrag)
+	log.Printf("GAME-JOTA Windows Controller listening on http://%s/ (roblox_right_drag=%v, voice=%v)", addr, *robloxRightDrag, srv.voice.Enabled())
 	if err := http.ListenAndServe(addr, srv); err != nil {
 		log.Fatalf("server error: %v", err)
 	}
