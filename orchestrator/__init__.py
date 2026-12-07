@@ -1,1 +1,0 @@
-"""GAME-JOTA Orchestrator package."""

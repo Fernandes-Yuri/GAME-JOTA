@@ -13,18 +13,18 @@ Contribuições, correções de bugs, novos perfis de controle e melhorias na as
 - **`win-controller/` (Go):**
   - Zero dependências de terceiros — apenas biblioteca padrão do Go (`go.mod` limpo).
   - Código específico de Windows fica isolado em arquivos `*_windows.go` com build tag `//go:build windows` e respectivo stub `*_stub.go` (`//go:build !windows`) para que `go test ./...` rode em Linux/macOS/CI.
-- **`win-controller/pwa/controller.js` e `pwa-controller/controller.js`:**
-  - Mantidos propositalmente em **ES5** (`var`, `function`, sem `let`/`const`, arrow functions ou template strings) para compatibilidade máxima com Safari antigo (ex.: iPhone 6s / iOS 15).
-  - Não alterar `pwa-controller/` ao evoluir `win-controller/pwa/` (o diretório original preserva o contrato de testes de `orchestrator/`).
+- **`win-controller/pwa/controller.js`:**
+  - Mantido propositalmente em **ES5** (`var`, `function`, sem `let`/`const`, arrow functions ou template strings) para compatibilidade máxima com Safari antigo (ex.: iPhone 6s / iOS 15).
 
 ## Rodando os testes localmente
 
 ```bash
-# Windows Direct Controller (Go) + PWA (Node)
+# Backend Go
 (cd win-controller && go test -v ./...)
-node --test win-controller/tests/console.test.mjs
 
-# Orquestrador / Hub / PWA legado (opcional)
-python -m pytest orchestrator/tests console-hub/tests -q
-node --test pwa-controller/tests
+# Build Windows (cross-compile)
+(cd win-controller && GOOS=windows GOARCH=amd64 go build -ldflags="-s -w -H=windowsgui" -o game-jota-win.exe .)
+
+# Frontend PWA (Node 24+)
+node --test win-controller/tests/console.test.mjs
 ```

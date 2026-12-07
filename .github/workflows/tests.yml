@@ -14,23 +14,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  python:
+  go:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-go@v5
         with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: orchestrator/requirements.txt
-      - name: Install dependencies
-        run: python -m pip install --upgrade pip -r orchestrator/requirements.txt
-      - name: pyflakes (lint de imports/variáveis)
-        run: |
-          python -m pip install --quiet pyflakes
-          python -m pyflakes orchestrator console-hub
-      - name: pytest (orchestrator + console hub)
-        run: python -m pytest orchestrator/tests console-hub/tests -q
+          go-version: "1.23"
+      - name: Go unit tests
+        working-directory: win-controller
+        run: go test -v ./...
+      - name: Cross-compile Windows binary
+        working-directory: win-controller
+        run: GOOS=windows GOARCH=amd64 go build -ldflags="-s -w -H=windowsgui" -o game-jota-win.exe .
 
   node:
     runs-on: ubuntu-latest
@@ -39,32 +35,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - name: node --test (PWA controller)
-        run: node --test pwa-controller/tests
-
-  shell:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: bash -n em todos os scripts versionados
-        run: |
-          set -euo pipefail
-          find scripts docker console-hub -name '*.sh' -print0 \
-            | xargs -0 -n1 bash -n
-
-  vega:
-    # Jest do app Vega OS (React Native for Vega). O .vpkg armv7 precisa do
-    # Vega SDK local (~6.9 GB, não redistribuível) e é gerado fora do CI;
-    # aqui validamos lógica/UX e o contrato do player.
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: vega-app/package-lock.json
-      - name: npm ci (vega-app)
-        run: npm ci --prefix vega-app
-      - name: jest (vega-app)
-        run: npm test --prefix vega-app -- --ci
+      - name: PWA controller tests
+        run: node --test win-controller/tests/console.test.mjs

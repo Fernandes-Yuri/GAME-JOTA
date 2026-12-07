@@ -73,7 +73,7 @@ func (s *ControllerServer) handleAPI(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Method not allowed", 405)
 			return
 		}
-		json.NewEncoder(w).Encode([]map[string]any{{"id": "roblox", "name": "Roblox", "enabled": true}, {"id": "browser_poki", "name": "Poki", "enabled": true}, {"id": "cloud", "name": "Nuvem · em breve", "enabled": false}})
+		json.NewEncoder(w).Encode([]map[string]any{{"id": "roblox", "name": "Roblox", "enabled": true}, {"id": "browser_poki", "name": "Poki", "enabled": true}})
 		return
 	}
 	if r.Method != "POST" {
