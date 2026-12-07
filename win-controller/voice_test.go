@@ -19,7 +19,7 @@ func TestGenerateSecMSGECAndLocalTLS(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	bundle, err := ensureLocalTLS(dir, "192.168.1.2")
+	bundle, err := ensureLocalTLS(dir, "192.0.2.10")
 	if err != nil {
 		t.Fatalf("ensureLocalTLS failed: %v", err)
 	}
@@ -28,7 +28,7 @@ func TestGenerateSecMSGECAndLocalTLS(t *testing.T) {
 	}
 
 	// Second call must reuse existing CA
-	bundle2, err := ensureLocalTLS(dir, "192.168.1.2")
+	bundle2, err := ensureLocalTLS(dir, "192.0.2.10")
 	if err != nil {
 		t.Fatalf("ensureLocalTLS reuse failed: %v", err)
 	}

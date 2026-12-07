@@ -564,6 +564,7 @@ func main() {
 	port := flag.Int("port", 8787, "HTTP listen port")
 	httpsPort := flag.Int("https-port", 8788, "HTTPS listen port for iOS mic Push-to-Talk (0 to disable)")
 	certDir := flag.String("cert-dir", filepath.Join(exeDir, "certs"), "Directory for local TLS CA/server certs")
+	tlsIP := flag.String("tls-ip", "", "Optional extra LAN IP for local TLS certificate SAN (auto-detected when empty)")
 	voiceEnv := flag.String("voice-env", filepath.Join(exeDir, "voice.env"), "Path to voice.env with GROQ_API_KEY / DEEPSEEK_API_KEY")
 	token := flag.String("token", "", "Pairing token (random when omitted)")
 	robloxRightDrag := flag.Bool("roblox-right-drag", true, "Hold right mouse button while dragging camera pad")
@@ -607,7 +608,11 @@ func main() {
 	srv.voice = NewVoiceAssistant(voiceCfg, srv)
 
 	if *httpsPort > 0 {
-		bundle, err := ensureLocalTLS(*certDir, "192.168.1.2")
+		var extraIPs []string
+		if ip := strings.TrimSpace(*tlsIP); ip != "" {
+			extraIPs = append(extraIPs, ip)
+		}
+		bundle, err := ensureLocalTLS(*certDir, extraIPs...)
 		if err != nil {
 			log.Printf("Local TLS setup failed (HTTPS disabled): %v", err)
 		} else {

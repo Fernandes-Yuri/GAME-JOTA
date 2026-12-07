@@ -169,10 +169,17 @@ func ensureLocalTLS(certDir string, extraIPs ...string) (*LocalTLSBundle, error)
 			ips = append(ips, ip)
 		}
 	}
+	commonName := "game-jota.local"
+	for _, ip := range ips {
+		if v4 := ip.To4(); v4 != nil && !v4.IsLoopback() {
+			commonName = v4.String()
+			break
+		}
+	}
 	srvTmpl := &x509.Certificate{
 		SerialNumber: srvSerial,
 		Subject: pkix.Name{
-			CommonName:   "192.168.1.2",
+			CommonName:   commonName,
 			Organization: []string{"GAME-JOTA"},
 		},
 		NotBefore:             now,

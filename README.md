@@ -1,106 +1,86 @@
 # GAME-JOTA
 
-**Cloud gaming hub + orquestrador de GPU efêmera para Fire TV (Vega OS).**
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Go](https://img.shields.io/badge/Go-1.22%2B-00ADD8?logo=go&logoColor=white)](win-controller/)
+[![PWA](https://img.shields.io/badge/PWA-iOS%2015%2B%20%7C%20Android-2563eb)](win-controller/pwa/)
 
-O GAME-JOTA transforma uma Fire TV Stick (Vega OS) em um console em nuvem: a TV fala
-apenas com um homelab leve na LAN, que orquestra uma GPU efêmera (por hora, no
-Brasil), abre um túnel SSH e expõe um player web em tela cheia. O controle fica no
-celular (PWA pareado por QR Code). Toda instância de GPU é **destruída** ao fim da
-sessão.
+**Transforme o PC da sala (ou uma GPU em nuvem na Fire TV) em um console completo controlado pelo celular, com teclado horizontal ao vivo e a assistente de voz infantil Íris.**
 
-```
-Fire TV (Vega OS) ──HTTP :8088 (APIs/QR)──────┐
-                  ──HTTPS :8443 (player)──────┤
-                                              ├──> Homelab (orquestrador + proxy)
-Celular (PWA) ────HTTPS :8787 (pareamento)────┘         │
-                                                       ├── SSH tunnel (só loopback)
-                                                       v
-                                              GPU efêmera (container Selkies
-                                              + PPSSPP/PCSX2/RPCS3 + Hub)
-                                                       │
-                                                       v
-                                              Cloudflare R2 (roms/firmware/saves)
-```
+O projeto reúne duas arquiteturas complementares no mesmo repositório:
 
-## Componentes
+1. **[`win-controller/`](win-controller/README.md) — Windows Direct Controller + Assistente Íris *(ativo / pronto para uso na sala)***
+   Um único executável Go (zero dependências externas) que roda direto em qualquer PC Windows conectado à TV, expondo um controle PWA otimizado para iPhone/Android, teclado virtual horizontal letra por letra e a assistente de voz **Íris** com modo pedagógico de escrita.
+2. **Cloud Gaming Hub para Fire TV (Vega OS)** (`orchestrator/`, `docker/console/`, `console-hub/`, `pwa-controller/`, `vega-app/`)
+   Orquestrador de GPU efêmera na nuvem com streaming Selkies, emuladores (PPSSPP/PCSX2/RPCS3), sincronização de saves em Cloudflare R2 e controle PWA pareado por QR Code.
+
+---
+
+## Destaques do Controle + Assistente Íris (`win-controller/`)
+
+- **Controle PWA estilo console** (compatível até com **iPhone 6s / iOS 15**):
+  - Perfis em 1 toque: **Roblox 3D**, **Poki** e **Console** (PlayStation/emuladores).
+  - **Touchpad inteligente:** gira câmera 3D apenas dentro do Roblox real e muda automaticamente para cursor livre no Windows/navegador sem abrir submenus acidentais; 2 toques = clique esquerdo imediato.
+  - **Teclado virtual horizontal estilo console (`⌨️`):** digitação em **tempo real, letra por letra**, em CAIXA ALTA, 100% horizontal mesmo com bloqueio de rotação no celular.
+- **Assistente de voz Íris (hands-free):**
+  - Captura contínua via Web Audio API + VAD, transcrição Groq Whisper, LLM Groq Llama 3.3 70B (com fallback DeepSeek) e voz neural Microsoft Edge TTS (`pt-BR-FranciscaNeural`) tocando direto na TV HDMI.
+  - Fast-path local sem LLM para comandos frequentes + cache MP3 em RAM.
+  - **Modo Pedagógico de Escrita:** quando a criança pergunta *"Íris, como escreve Blox Fruits?"*, a Íris **nunca digita no lugar dela** — exibe um **card translúcido gigante em CAIXA ALTA** (centralizado na TV sem roubar foco + sincronizado no celular acima do teclado) para a criança ler e digitar sozinha.
+
+> Veja o guia completo de compilação, HTTPS no iPhone e configuração da Íris em **[`win-controller/README.md`](win-controller/README.md)**.
+
+---
+
+## Estrutura do Repositório
 
 | Diretório | Papel |
 |---|---|
-| `orchestrator/` | FastAPI: seleção de oferta, ciclo da sessão (5 etapas), watchdog financeiro, R2 sync, InputBridge e proxy HTTP/WebSocket (`:8088` HTTP e `:8443` TLS) |
-| `docker/console/` | Imagem do console (Selkies + Hub + emuladores + configurações de controle), publicada no GHCR |
-| `console-hub/` | Hub web exibido na GPU (jogos web e biblioteca sincronizada) |
-| `pwa-controller/` | Controle virtual (iPhone 6s/Safari iOS 15): perfis Poki/3D/Console, analógico, botões, hub e touchpad |
-| `vega-app/` | App React Native for Vega (`.vpkg` armv7) para a Fire TV |
-| `scripts/` | Bootstrap/túnel da GPU, deploy do homelab (systemd), build/instalação na TV e upload seguro para o R2 |
-| `.github/workflows/` | Build da imagem do console no GHCR e CI leve (pytest, `node --test`, Jest, `bash -n`, pyflakes) |
+| [`win-controller/`](win-controller/) | Servidor Windows direto em Go (zero deps), PWA Console v2, teclado horizontal, overlay Win32 pedagógico e assistente de voz Íris |
+| `orchestrator/` | FastAPI (arquitetura Cloud/Fire TV): ciclo de sessão de GPU efêmera, watchdog financeiro, R2 sync, InputBridge e proxy HTTP/WS |
+| `docker/console/` | Imagem do console em nuvem (Selkies + Hub + PPSSPP/PCSX2/RPCS3) |
+| `console-hub/` | Hub web de jogos exibido na GPU |
+| `pwa-controller/` | Controle virtual original (preserva o contrato dos testes de `orchestrator/`) |
+| `vega-app/` | App React Native for Vega (`.vpkg` armv7) para Fire TV |
+| `scripts/` | Scripts de bootstrap, deploy e automação |
 
-## Segurança por design
+---
 
-- **Nenhuma credencial no repositório.** As chaves do R2 e da Vast.ai ficam apenas
-  em variáveis de ambiente no homelab (arquivo `0600`, carregado pelo `systemd`).
-- **Nenhum IP/host privado versionado.** URL do homelab é injetada em tempo de build
-  pelo `scripts/vega/build-vega-app.sh` e os arquivos de build são restaurados ao fim.
-- **GPU sempre destruída**: `stop` sincroniza saves no R2 e executa `destroy`; watchdog
-  por ociosidade e teto de sessão; nunca se deixa a instância apenas "parada".
-- **Sessão em RAM**: perfil/cookies e credenciais de runtime ficam em `tmpfs` dentro da
-  GPU; o `rclone.conf` é enviado por stdin do SSH e nunca aparece em logs/`argv`.
-- **Nada de portas de streaming abertas na GPU**: o túnel SSH escuta somente em
-  loopback (`127.0.0.1`) e o proxy do homelab é a única porta exposta na LAN.
-
-## Desenvolvimento local
+## Início Rápido (`win-controller/`)
 
 ```bash
-# Testes do orquestrador/hub (Python 3.12+)
+# 1. Compilar para Windows (do Windows, Linux ou macOS)
+cd win-controller
+GOOS=windows GOARCH=amd64 go build -ldflags="-s -w -H=windowsgui" -o game-jota-win.exe .
+
+# 2. (Opcional) Configurar chaves da assistente Íris
+cp voice.env.example voice.env
+# Edite voice.env com sua GROQ_API_KEY
+
+# 3. Executar no Windows e abrir no celular:
+# http://<IP-DO-PC>:8787/  (ou https://<IP-DO-PC>:8788/ para microfone no iOS)
+```
+
+---
+
+## Rodando os Testes
+
+```bash
+# Windows Direct Controller (Go) + PWA (Node)
+(cd win-controller && go test -v ./...)
+node --test win-controller/tests/console.test.mjs
+
+# Orquestrador / Hub / PWA legado (Python + Node)
 python -m pytest orchestrator/tests console-hub/tests -q
-
-# PWA (Node 24+)
 node --test pwa-controller/tests
-
-# App da TV (Jest)
-(cd vega-app && npx jest --ci)
 ```
 
-### Build do app da TV (`.vpkg` armv7)
+---
 
-O app usa o **Vega SDK** (não redistribuído neste repositório). Com o SDK instalado e
-`vega-app/node_modules` presente:
+## Segurança por Design
 
-```bash
-KEPLER_SDK_PATH="$HOME/vega/sdk/vega-sdk/main/<versao>" \
-VEGA_ORCHESTRATOR_URL="http://<homelab>:8088" \
-VEGA_PLAYER_URL="https://<homelab>:8443" \
-  ./scripts/vega/build-vega-app.sh
+- **Nenhuma credencial, token ou IP privado versionado no repositório.**
+- O `win-controller` gera token aleatório (`0600`) e certificado TLS local automaticamente para o IP LAN da máquina.
+- Veja [`SECURITY.md`](SECURITY.md) e [`CONTRIBUTING.md`](CONTRIBUTING.md) para boas práticas e como contribuir.
 
-VEGA_SDK_PATH="$HOME/vega/sdk/vega-sdk/main/<versao>" \
-FIRE_TV_HOST="<fire-tv>:5555" \
-  ./scripts/vega/install-vega-app.sh
-```
+## Licença
 
-> `VEGA_PLAYER_URL` **precisa ser HTTPS** (WebCodecs/Selkies exigem Secure Context);
-> `VEGA_ORCHESTRATOR_URL` permanece HTTP para o `fetch` do app na LAN.
-
-### Imagem do console
-
-`ghcr.io/fernandes-yuri/game-jota-console:latest` — construída pelo workflow
-`Build console image` a partir de `docker/console/` (inclui Selkies em modo
-websockets, Hub e configurações de PPSSPP/PCSX2/RPCS3). Nenhum build pesado deve ser
-feito em máquina de desenvolvimento; use o GitHub Actions.
-
-## Mapa de controle (PWA Console)
-
-| Botão | Tecla |
-|---|---|
-| Analógico/D-pad | Up / Down / Left / Right |
-| ✕ / ○ / □ / △ | z / x / a / s |
-| L1 / R1 | q / e |
-| Start / Select | Return / Shift_R |
-
-O mesmo contrato é usado pelos três emuladores (há teste automatizado comparando
-`controller.js` com as configurações de PPSSPP, PCSX2 e RPCS3).
-
-## Estado do projeto
-
-- Fases 1–3 implementadas e integradas (console na GPU, orquestrador, R2, proxy
-  HTTP/WS, PWA e mapa de controles).
-- Fase 4: app da TV e validação de campo em andamento (vídeo/áudio, retorno ao
-  standby e validação física em Fire TV/iPhone).
+Distribuído sob a licença **MIT**. Veja [`LICENSE`](LICENSE) para mais detalhes.
