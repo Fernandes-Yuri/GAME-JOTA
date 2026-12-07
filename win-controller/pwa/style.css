@@ -796,22 +796,22 @@ html, body {
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
 }
 
-/* Card transparente persistente para a criança ler e digitar sozinha */
+/* Card transparente persistente para a criança ler e digitar sozinha (sempre horizontal dentro do appRoot) */
 .spelling-card {
-  position: fixed;
+  position: absolute;
   top: 44px;
   left: 50%;
   transform: translateX(-50%);
-  min-width: 240px;
-  max-width: 90vw;
-  padding: 10px 18px 12px;
+  min-width: 260px;
+  max-width: 88%;
+  padding: 8px 16px 10px;
   border-radius: 16px;
-  background: rgba(9, 14, 29, 0.72);
+  background: rgba(9, 14, 29, 0.78);
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
   border: 2px solid rgba(56, 189, 248, 0.85);
   box-shadow: 0 10px 32px rgba(0, 0, 0, 0.55), 0 0 18px rgba(56, 189, 248, 0.25);
-  z-index: 80;
+  z-index: 82;
   pointer-events: none;
   text-align: center;
 }
@@ -857,61 +857,95 @@ html, body {
   word-break: break-word;
 }
 .spelling-card.with-kbd {
-  top: 6px;
+  top: 40px;
   padding: 6px 14px 8px;
 }
 .spelling-card.with-kbd .spelling-word {
-  font-size: 24px;
+  font-size: 26px;
 }
 
-/* Barra de digitação rápida pelo teclado do iPhone no controle do Roblox */
-.quick-type-bar {
-  position: fixed;
-  top: 78px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(94vw, 580px);
-  background: rgba(11, 18, 38, 0.96);
-  border: 1px solid rgba(56, 189, 248, 0.7);
-  border-radius: 14px;
-  padding: 6px;
-  z-index: 85;
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.65);
+/* Teclado virtual horizontal estilo console (digitação em tempo real letra por letra) */
+.virtual-kbd {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 80;
+  background: rgba(8, 13, 28, 0.96);
+  border-top: 2px solid rgba(56, 189, 248, 0.55);
+  box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.7);
+  padding: 6px 8px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  touch-action: none;
 }
-.quick-type-form {
+.vkbd-bar {
   display: flex;
   align-items: center;
-  gap: 5px;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px 2px;
 }
-#quickTextInput {
+.vkbd-title {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.7px;
+  color: #7dd3fc;
+}
+.vkbd-close {
+  border: 1px solid rgba(148, 163, 184, 0.5);
+  background: rgba(30, 41, 82, 0.92);
+  color: #f8fafc;
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 11px;
+  font-weight: 800;
+  touch-action: manipulation;
+}
+.vkbd-row {
+  display: flex;
+  gap: 4px;
+  width: 100%;
+}
+.vk-key {
   flex: 1;
   min-width: 0;
-  background: #070c1a;
-  color: #fff;
-  border: 1px solid #3b5294;
+  height: 44px;
   border-radius: 10px;
-  padding: 8px 10px;
-  font-size: 16px;
-  font-weight: 700;
-  letter-spacing: 1px;
-  -webkit-user-select: text;
-  user-select: text;
+  border: 1px solid rgba(99, 132, 224, 0.45);
+  background: linear-gradient(180deg, #1e2d5a 0%, #131e3d 100%);
+  color: #ffffff;
+  font-size: 18px;
+  font-weight: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+  box-shadow: 0 3px 0 rgba(4, 8, 20, 0.85);
+  transition: transform 0.04s ease, background 0.04s ease;
 }
-.qt-btn {
-  background: #1e2d5a;
-  border: 1px solid #3b5294;
-  color: #fff;
-  border-radius: 10px;
-  padding: 8px 10px;
-  font-size: 13px;
-  font-weight: 800;
-  white-space: nowrap;
+.vk-key.pressed {
+  transform: translateY(2px) scale(0.96);
+  background: linear-gradient(180deg, #38bdf8 0%, #2563eb 100%);
+  border-color: #bae6fd;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.65);
 }
-.qt-btn.qt-send {
-  background: linear-gradient(135deg, #2563eb, #4f46e5);
-  border-color: #60a5fa;
+.vk-key.vk-space {
+  flex: 2.2;
+  font-size: 12px;
+  letter-spacing: 0.6px;
 }
-.qt-btn.qt-close {
-  background: rgba(100, 116, 139, 0.35);
-  border-color: rgba(148, 163, 184, 0.5);
+.vk-key.vk-del {
+  flex: 1.3;
+  background: linear-gradient(180deg, #7f1d1d 0%, #450a0a 100%);
+  border-color: rgba(248, 113, 113, 0.6);
+  font-size: 18px;
+}
+.vk-key.vk-enter {
+  flex: 2;
+  background: linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%);
+  border-color: #93c5fd;
+  font-size: 12px;
+  letter-spacing: 0.4px;
 }

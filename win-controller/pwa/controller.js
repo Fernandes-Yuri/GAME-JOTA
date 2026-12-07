@@ -1291,64 +1291,83 @@
     spellingCloseBtn.addEventListener("click", closeSpellingNow);
   }
 
-  // Teclado rápido do iPhone direto no controle do Roblox (para digitar buscas/chat)
+  // Teclado virtual horizontal estilo console (digitação ao vivo letra por letra)
   var quickKbdBtn = document.getElementById("quickKbdBtn");
-  var quickTypeBar = document.getElementById("quickTypeBar");
-  var quickTypeForm = document.getElementById("quickTypeForm");
-  var quickTextInput = document.getElementById("quickTextInput");
-  var quickBackBtn = document.getElementById("quickBackBtn");
-  var quickEnterBtn = document.getElementById("quickEnterBtn");
-  var quickTypeClose = document.getElementById("quickTypeClose");
-  function setQuickTypeOpen(open) {
-    if (!quickTypeBar) return;
-    quickTypeBar.classList.toggle("hidden", !open);
+  var virtualKbd = document.getElementById("virtualKbd");
+  var vkbdCloseBtn = document.getElementById("vkbdCloseBtn");
+  function setVirtualKbdOpen(open) {
+    if (!virtualKbd) return;
+    virtualKbd.classList.toggle("hidden", !open);
     if (spellingCard) spellingCard.classList.toggle("with-kbd", open);
-    if (open && quickTextInput) {
-      try { quickTextInput.focus(); } catch (e) {}
-    } else if (quickTextInput) {
-      try { quickTextInput.blur(); } catch (e) {}
-    }
+    if (quickKbdBtn) quickKbdBtn.classList.toggle("active", open);
   }
   if (quickKbdBtn) {
     quickKbdBtn.addEventListener("click", function (e) {
       if (e && e.preventDefault) e.preventDefault();
-      var isHidden = quickTypeBar && quickTypeBar.classList.contains("hidden");
-      setQuickTypeOpen(!!isHidden);
+      var isHidden = virtualKbd && virtualKbd.classList.contains("hidden");
+      setVirtualKbdOpen(!!isHidden);
     });
   }
-  if (quickTypeClose) {
-    quickTypeClose.addEventListener("click", function (e) {
+  if (vkbdCloseBtn) {
+    function closeVkbd(e) {
       if (e && e.preventDefault) e.preventDefault();
-      setQuickTypeOpen(false);
-    });
+      if (e && e.stopPropagation) e.stopPropagation();
+      setVirtualKbdOpen(false);
+    }
+    vkbdCloseBtn.addEventListener("touchend", closeVkbd, { passive: false });
+    vkbdCloseBtn.addEventListener("click", closeVkbd);
   }
-  if (quickBackBtn) {
-    quickBackBtn.addEventListener("click", function (e) {
-      if (e && e.preventDefault) e.preventDefault();
-      send({ type: "key", key: "BackSpace", pressed: true });
-      setTimeout(function () { send({ type: "key", key: "BackSpace", pressed: false }); }, 40);
-    });
-  }
-  if (quickEnterBtn) {
-    quickEnterBtn.addEventListener("click", function (e) {
-      if (e && e.preventDefault) e.preventDefault();
-      send({ type: "key", key: "Return", pressed: true });
-      setTimeout(function () { send({ type: "key", key: "Return", pressed: false }); }, 40);
-    });
-  }
-  if (quickTypeForm && quickTextInput) {
-    quickTypeForm.addEventListener("submit", function (e) {
-      e.preventDefault();
-      var val = quickTextInput.value;
-      if (val) {
-        send({ type: "text", text: val });
-        quickTextInput.value = "";
+  var vkKeys = document.querySelectorAll(".vk-key");
+  for (var vki = 0; vki < vkKeys.length; vki++) {
+    (function (btn) {
+      var repeatDelay = null;
+      var repeatInterval = null;
+      var lastTouchTs = 0;
+
+      function stopRepeat() {
+        if (repeatDelay) { clearTimeout(repeatDelay); repeatDelay = null; }
+        if (repeatInterval) { clearInterval(repeatInterval); repeatInterval = null; }
+        btn.classList.remove("pressed");
       }
-      setTimeout(function () {
-        send({ type: "key", key: "Return", pressed: true });
-        setTimeout(function () { send({ type: "key", key: "Return", pressed: false }); }, 40);
-      }, 80);
-    });
+
+      function emitKey() {
+        var ch = btn.getAttribute("data-vchar");
+        var act = btn.getAttribute("data-vact");
+        if (ch !== null && ch !== "") {
+          send({ type: "text", text: ch });
+        } else if (act) {
+          send({ type: "key", key: act, pressed: true });
+          setTimeout(function () {
+            send({ type: "key", key: act, pressed: false });
+          }, 35);
+        }
+      }
+
+      function onDown(e, isTouch) {
+        if (e && e.preventDefault) e.preventDefault();
+        if (isTouch) {
+          lastTouchTs = Date.now();
+        } else if (Date.now() - lastTouchTs < 500) {
+          return;
+        }
+        btn.classList.add("pressed");
+        emitKey();
+        if (btn.getAttribute("data-vact") === "BackSpace") {
+          stopRepeat();
+          btn.classList.add("pressed");
+          repeatDelay = setTimeout(function () {
+            repeatInterval = setInterval(emitKey, 100);
+          }, 380);
+        }
+      }
+
+      btn.addEventListener("touchstart", function (e) { onDown(e, true); }, { passive: false });
+      btn.addEventListener("touchend", function (e) { if (e && e.preventDefault) e.preventDefault(); stopRepeat(); }, { passive: false });
+      btn.addEventListener("touchcancel", stopRepeat, { passive: false });
+      btn.addEventListener("mousedown", function (e) { onDown(e, false); });
+      btn.addEventListener("mouseup", stopRepeat);
+      btn.addEventListener("mouseleave", stopRepeat);
+    })(vkKeys[vki]);
   }
   // -------------------------------------------------------------------
   // Orb Flutuante Arrastável — Conversa Contínua em Streaming (iOS 15)
