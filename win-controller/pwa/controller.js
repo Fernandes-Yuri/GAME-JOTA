@@ -1439,62 +1439,81 @@
     });
   }
 
-  // Arrastar Orb livremente + toque curto liga/desliga streaming
+  // Arrastar Orb livremente em 60 FPS (translate3d + mapDelta p/ modo Girar)
   if (voiceOrb) {
     (function () {
       var ORB_POS_KEY = "game_jota_orb_pos";
       var orbSize = 54;
+      var orbX = 0;
+      var orbY = 0;
 
-      function applyOrbPos(x, y) {
-        var maxX = Math.max(8, window.innerWidth - orbSize - 8);
-        var maxY = Math.max(8, window.innerHeight - orbSize - 8);
-        if (x < 8) x = 8;
-        if (x > maxX) x = maxX;
-        if (y < 8) y = 8;
-        if (y > maxY) y = maxY;
-        voiceOrb.style.left = x + "px";
-        voiceOrb.style.top = y + "px";
-        voiceOrb.style.right = "auto";
-        voiceOrb.style.bottom = "auto";
+      function getBounds() {
+        var w = (appRoot && appRoot.clientWidth) || window.innerWidth;
+        var h = (appRoot && appRoot.clientHeight) || window.innerHeight;
+        return {
+          maxX: Math.max(8, w - orbSize - 8),
+          maxY: Math.max(8, h - orbSize - 8)
+        };
       }
 
+      function applyOrbPos(x, y) {
+        var b = getBounds();
+        if (x < 8) x = 8;
+        if (x > b.maxX) x = b.maxX;
+        if (y < 8) y = 8;
+        if (y > b.maxY) y = b.maxY;
+        orbX = Math.round(x);
+        orbY = Math.round(y);
+        voiceOrb.style.transform = "translate3d(" + orbX + "px," + orbY + "px,0)";
+      }
+
+      var bInit = getBounds();
+      var initX = bInit.maxX - 8;
+      var initY = bInit.maxY - 8;
       try {
         var saved = safeGetItem(ORB_POS_KEY);
         if (saved) {
           var p = JSON.parse(saved);
-          if (typeof p.x === "number" && typeof p.y === "number") applyOrbPos(p.x, p.y);
+          if (typeof p.x === "number" && typeof p.y === "number") {
+            initX = p.x;
+            initY = p.y;
+          }
         }
       } catch (e) {}
+      applyOrbPos(initX, initY);
+
+      window.addEventListener("resize", function () {
+        applyOrbPos(orbX, orbY);
+      });
 
       var dragId = null;
       var startX = 0;
       var startY = 0;
-      var origLeft = 0;
-      var origTop = 0;
+      var origX = 0;
+      var origY = 0;
       var dragged = false;
 
       function startOrb(cx, cy, id) {
-        var rect = voiceOrb.getBoundingClientRect();
         dragId = id;
         startX = cx;
         startY = cy;
-        origLeft = rect.left;
-        origTop = rect.top;
+        origX = orbX;
+        origY = orbY;
         dragged = false;
       }
 
       function moveOrb(cx, cy) {
-        var dx = cx - startX;
-        var dy = cy - startY;
-        if (Math.abs(dx) + Math.abs(dy) > 10) dragged = true;
-        if (dragged) applyOrbPos(origLeft + dx, origTop + dy);
+        var mapped = mapDelta(cx - startX, cy - startY);
+        if (!dragged && (Math.abs(mapped.dx) + Math.abs(mapped.dy) > 8)) {
+          dragged = true;
+        }
+        if (dragged) applyOrbPos(origX + mapped.dx, origY + mapped.dy);
       }
 
       function endOrb() {
         dragId = null;
         if (dragged) {
-          var r = voiceOrb.getBoundingClientRect();
-          safeSetItem(ORB_POS_KEY, JSON.stringify({ x: Math.round(r.left), y: Math.round(r.top) }));
+          safeSetItem(ORB_POS_KEY, JSON.stringify({ x: orbX, y: orbY }));
         } else {
           if (voiceStreamActive) stopVoiceStream(false);
           else startVoiceStream();
@@ -1503,6 +1522,7 @@
 
       voiceOrb.addEventListener("touchstart", function (e) {
         e.preventDefault();
+        e.stopPropagation();
         if (dragId === null && e.changedTouches.length > 0) {
           var t = e.changedTouches[0];
           startOrb(t.clientX, t.clientY, t.identifier);
@@ -1511,6 +1531,7 @@
 
       voiceOrb.addEventListener("touchmove", function (e) {
         e.preventDefault();
+        e.stopPropagation();
         for (var i = 0; i < e.changedTouches.length; i++) {
           var t = e.changedTouches[i];
           if (t.identifier === dragId) {
@@ -1521,6 +1542,7 @@
       }, { passive: false });
 
       function onTouchEnd(e) {
+        e.stopPropagation();
         for (var i = 0; i < e.changedTouches.length; i++) {
           if (e.changedTouches[i].identifier === dragId) {
             endOrb();
@@ -1533,6 +1555,7 @@
 
       voiceOrb.addEventListener("mousedown", function (e) {
         e.preventDefault();
+        e.stopPropagation();
         startOrb(e.clientX, e.clientY, "mouse");
         function mm(ev) { if (dragId === "mouse") moveOrb(ev.clientX, ev.clientY); }
         function mu() {
