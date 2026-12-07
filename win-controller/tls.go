@@ -4,6 +4,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha1"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -78,41 +79,73 @@ func ensureLocalTLS(certDir string, extraIPs ...string) (*LocalTLSBundle, error)
 		}
 	}
 
-	// 1. Generate Local Root CA
-	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return nil, fmt.Errorf("generate CA key: %w", err)
-	}
-	caSerial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
-	if err != nil {
-		return nil, err
-	}
+	// 1. Reuse existing Local Root CA if present, otherwise generate a new one
+	var caKey *ecdsa.PrivateKey
+	var caTmpl *x509.Certificate
+	var caPEM []byte
 	now := time.Now().Add(-10 * time.Minute)
-	caTmpl := &x509.Certificate{
-		SerialNumber: caSerial,
-		Subject: pkix.Name{
-			CommonName:   "GAME-JOTA Local CA",
-			Organization: []string{"GAME-JOTA"},
-		},
-		NotBefore:             now,
-		NotAfter:              now.Add(10 * 365 * 24 * time.Hour),
-		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign | x509.KeyUsageDigitalSignature,
-		BasicConstraintsValid: true,
-		IsCA:                  true,
-		MaxPathLen:            1,
-	}
-	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, &caKey.PublicKey, caKey)
-	if err != nil {
-		return nil, fmt.Errorf("create CA cert: %w", err)
-	}
-	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})
-	caKeyDER, err := x509.MarshalECPrivateKey(caKey)
-	if err != nil {
-		return nil, err
-	}
-	caKeyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: caKeyDER})
 
-	// 2. Generate Server Cert signed by Local CA (valid 825 days max for iOS 15)
+	if existingCAPEM, err1 := os.ReadFile(caCertPath); err1 == nil {
+		if existingKeyPEM, err2 := os.ReadFile(caKeyPath); err2 == nil {
+			if cBlock, _ := pem.Decode(existingCAPEM); cBlock != nil {
+				if kBlock, _ := pem.Decode(existingKeyPEM); kBlock != nil {
+					if parsedCA, err3 := x509.ParseCertificate(cBlock.Bytes); err3 == nil {
+						if parsedKey, err4 := x509.ParseECPrivateKey(kBlock.Bytes); err4 == nil {
+							caTmpl = parsedCA
+							caKey = parsedKey
+							caPEM = existingCAPEM
+						}
+					}
+				}
+			}
+		}
+	}
+
+	if caKey == nil || caTmpl == nil {
+		var err error
+		caKey, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			return nil, fmt.Errorf("generate CA key: %w", err)
+		}
+		caSerial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+		if err != nil {
+			return nil, err
+		}
+		caPubBytes, _ := x509.MarshalPKIXPublicKey(&caKey.PublicKey)
+		caSKI := sha1.Sum(caPubBytes)
+		caTmpl = &x509.Certificate{
+			SerialNumber: caSerial,
+			Subject: pkix.Name{
+				CommonName:   "GAME-JOTA Local CA",
+				Organization: []string{"GAME-JOTA"},
+			},
+			NotBefore:             now,
+			NotAfter:              now.Add(10 * 365 * 24 * time.Hour),
+			KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign | x509.KeyUsageDigitalSignature,
+			BasicConstraintsValid: true,
+			IsCA:                  true,
+			MaxPathLen:            1,
+			SubjectKeyId:          caSKI[:],
+		}
+		caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, &caKey.PublicKey, caKey)
+		if err != nil {
+			return nil, fmt.Errorf("create CA cert: %w", err)
+		}
+		caPEM = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})
+		caKeyDER, err := x509.MarshalECPrivateKey(caKey)
+		if err != nil {
+			return nil, err
+		}
+		caKeyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: caKeyDER})
+		if err := os.WriteFile(caCertPath, caPEM, 0644); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(caKeyPath, caKeyPEM, 0600); err != nil {
+			return nil, err
+		}
+	}
+
+	// 2. Generate Server Cert signed by Local CA (valid 800 days max for iOS 15)
 	srvKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, fmt.Errorf("generate server key: %w", err)
@@ -121,6 +154,15 @@ func ensureLocalTLS(certDir string, extraIPs ...string) (*LocalTLSBundle, error)
 	if err != nil {
 		return nil, err
 	}
+	srvPubBytes, _ := x509.MarshalPKIXPublicKey(&srvKey.PublicKey)
+	srvSKI := sha1.Sum(srvPubBytes)
+	caPubBytes, _ := x509.MarshalPKIXPublicKey(&caKey.PublicKey)
+	caAKI := sha1.Sum(caPubBytes)
+	aki := caTmpl.SubjectKeyId
+	if len(aki) == 0 {
+		aki = caAKI[:]
+	}
+
 	ips := collectLocalIPs()
 	for _, raw := range extraIPs {
 		if ip := net.ParseIP(raw); ip != nil {
@@ -130,7 +172,7 @@ func ensureLocalTLS(certDir string, extraIPs ...string) (*LocalTLSBundle, error)
 	srvTmpl := &x509.Certificate{
 		SerialNumber: srvSerial,
 		Subject: pkix.Name{
-			CommonName:   "game-jota.local",
+			CommonName:   "192.168.1.2",
 			Organization: []string{"GAME-JOTA"},
 		},
 		NotBefore:             now,
@@ -138,6 +180,8 @@ func ensureLocalTLS(certDir string, extraIPs ...string) (*LocalTLSBundle, error)
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
+		SubjectKeyId:          srvSKI[:],
+		AuthorityKeyId:        aki,
 		DNSNames:              []string{"localhost", "game-jota.local"},
 		IPAddresses:           ips,
 	}
@@ -145,19 +189,14 @@ func ensureLocalTLS(certDir string, extraIPs ...string) (*LocalTLSBundle, error)
 	if err != nil {
 		return nil, fmt.Errorf("create server cert: %w", err)
 	}
-	srvPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srvDER})
+	// Write fullchain (leaf + CA) so iOS webbookmarksd validates the chain cleanly
+	srvPEM := append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srvDER}), caPEM...)
 	srvKeyDER, err := x509.MarshalECPrivateKey(srvKey)
 	if err != nil {
 		return nil, err
 	}
 	srvKeyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: srvKeyDER})
 
-	if err := os.WriteFile(caCertPath, caPEM, 0644); err != nil {
-		return nil, err
-	}
-	if err := os.WriteFile(caKeyPath, caKeyPEM, 0600); err != nil {
-		return nil, err
-	}
 	if err := os.WriteFile(srvCertPath, srvPEM, 0644); err != nil {
 		return nil, err
 	}
