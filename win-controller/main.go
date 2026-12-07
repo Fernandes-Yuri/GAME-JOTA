@@ -538,7 +538,8 @@ func (s *ControllerServer) handleVoiceAPI(w http.ResponseWriter, r *http.Request
 			filename = "voice.ogg"
 		}
 		speak := r.URL.Query().Get("mute") != "1"
-		res, err := s.voice.ProcessAudio(audio, filename, speak)
+		standby := r.URL.Query().Get("standby") == "1"
+		res, err := s.voice.ProcessAudioWithMode(audio, filename, speak, standby)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return

@@ -1143,6 +1143,7 @@
   var voiceToastTimer = null;
 
   var voiceStreamActive = false;
+  var voiceStandby = false;
   var voicePaused = false;
   var voiceResumeTimer = null;
   var audioCtx = null;
@@ -1163,7 +1164,7 @@
 
   function setOrbState(state) {
     if (!voiceOrb) return;
-    voiceOrb.classList.remove("listening", "hearing", "thinking", "speaking");
+    voiceOrb.classList.remove("listening", "hearing", "thinking", "speaking", "sleeping");
     if (state && state !== "idle") voiceOrb.classList.add(state);
     if (orbCore && state !== "listening" && state !== "hearing") {
       orbCore.style.transform = "";
@@ -1241,7 +1242,7 @@
       vadPreRoll = [];
       vadChunks = [];
       vadSpeaking = false;
-      setOrbState("listening");
+      setOrbState(voiceStandby ? "sleeping" : "listening");
     }, ms);
   }
 
@@ -1285,10 +1286,13 @@
       return;
     }
     voicePaused = true;
-    setOrbState("thinking");
-    showVoiceToast("Francisca pensando...", 20000);
+    if (!voiceStandby) {
+      setOrbState("thinking");
+      showVoiceToast("Francisca pensando...", 20000);
+    }
+    var url = voiceStandby ? "/api/voice?standby=1" : "/api/voice";
     var xhr = new XMLHttpRequest();
-    xhr.open("POST", "/api/voice", true);
+    xhr.open("POST", url, true);
     xhr.setRequestHeader("Authorization", "Bearer " + token);
     xhr.setRequestHeader("Content-Type", "audio/wav");
     xhr.timeout = 30000;
@@ -1296,6 +1300,26 @@
       if (xhr.status >= 200 && xhr.status < 300) {
         try {
           var res = JSON.parse(xhr.responseText);
+          if (res.voice_mode === "stop") {
+            setOrbState("speaking");
+            showVoiceToast(res.reply || "Microfone desligado", 3000);
+            setTimeout(function () { stopVoiceStream(true); }, (res.duration_ms || 1200) + 300);
+            return;
+          }
+          if (res.voice_mode === "sleep") {
+            voiceStandby = true;
+            if (!res.reply) {
+              resumeListeningAfter(200);
+              return;
+            }
+            setOrbState("speaking");
+            showVoiceToast("💤 " + res.reply, 4000);
+            resumeListeningAfter((res.duration_ms || 1600) + 450);
+            return;
+          }
+          if (res.voice_mode === "wake") {
+            voiceStandby = false;
+          }
           if (!res.transcript) {
             resumeListeningAfter(250);
             return;
@@ -1306,11 +1330,11 @@
           return;
         } catch (e) {}
       }
-      showVoiceToast("Erro na voz: " + (xhr.responseText || xhr.status), 3500);
+      if (!voiceStandby) showVoiceToast("Erro na voz: " + (xhr.responseText || xhr.status), 3500);
       resumeListeningAfter(800);
     };
     xhr.onerror = xhr.ontimeout = function () {
-      showVoiceToast("Falha ao enviar áudio.", 3000);
+      if (!voiceStandby) showVoiceToast("Falha ao enviar áudio.", 3000);
       resumeListeningAfter(1000);
     };
     xhr.send(blob);
@@ -1318,6 +1342,7 @@
 
   function stopVoiceStream(silent) {
     voiceStreamActive = false;
+    voiceStandby = false;
     voicePaused = false;
     vadSpeaking = false;
     vadPreRoll = [];
@@ -1403,7 +1428,7 @@
             vadSpeaking = true;
             vadSpeechStart = now;
             vadChunks = vadPreRoll.slice();
-            setOrbState("hearing");
+            if (!voiceStandby) setOrbState("hearing");
           }
           vadLastVoice = now;
           vadChunks.push(copy);
@@ -1421,7 +1446,7 @@
               var wav = encodeWav16k(chunksToSend, audioCtx.sampleRate || 44100);
               sendVoiceWav(wav);
             } else {
-              setOrbState("listening");
+              setOrbState(voiceStandby ? "sleeping" : "listening");
             }
           }
         } else {

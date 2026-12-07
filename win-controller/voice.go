@@ -112,6 +112,7 @@ type VoiceResult struct {
 	Provider   string   `json:"provider"`
 	TTS        string   `json:"tts"`
 	DurationMs int      `json:"duration_ms"`
+	VoiceMode  string   `json:"voice_mode,omitempty"`
 }
 
 type VoiceAssistant struct {
@@ -600,7 +601,43 @@ func (va *VoiceAssistant) ProcessText(userText string, speak bool) (VoiceResult,
 	}, nil
 }
 
+func isSleepPhrase(lower string) bool {
+	for _, p := range []string{
+		"pausa", "pausar", "pode pausar", "fica quieta", "fique quieta",
+		"silêncio", "silencio", "dorme", "dormir", "modo espera", "espera aí", "espera ai",
+	} {
+		if strings.Contains(lower, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func isStopMicPhrase(lower string) bool {
+	for _, p := range []string{
+		"desliga o microfone", "desligar microfone", "desativa o microfone", "desativar microfone", "desliga a voz",
+	} {
+		if strings.Contains(lower, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasWakeWord(lower string) bool {
+	for _, w := range []string{"francisca", "chica", "francis"} {
+		if strings.Contains(lower, w) {
+			return true
+		}
+	}
+	return false
+}
+
 func (va *VoiceAssistant) ProcessAudio(audio []byte, filename string, speak bool) (VoiceResult, error) {
+	return va.ProcessAudioWithMode(audio, filename, speak, false)
+}
+
+func (va *VoiceAssistant) ProcessAudioWithMode(audio []byte, filename string, speak bool, standby bool) (VoiceResult, error) {
 	if len(audio) == 0 {
 		return VoiceResult{}, fmt.Errorf("empty audio")
 	}
@@ -608,14 +645,71 @@ func (va *VoiceAssistant) ProcessAudio(audio []byte, filename string, speak bool
 	if err != nil {
 		return VoiceResult{}, err
 	}
-	if transcript == "" {
+	lower := strings.ToLower(strings.TrimSpace(transcript))
+	if lower == "" {
 		return VoiceResult{
 			Transcript: "",
-			Reply:      "Não consegui ouvir nada, tenta falar mais perto.",
+			Reply:      "",
 			Actions:    []string{},
 			Provider:   "groq-stt",
 			TTS:        "none",
 		}, nil
 	}
+
+	if standby {
+		if !hasWakeWord(lower) {
+			return VoiceResult{
+				Transcript: "",
+				Reply:      "",
+				Actions:    []string{},
+				Provider:   "standby-ignored",
+				TTS:        "none",
+				VoiceMode:  "sleep",
+			}, nil
+		}
+		res, err := va.ProcessText(transcript, speak)
+		if err != nil {
+			return res, err
+		}
+		if res.VoiceMode == "" {
+			res.VoiceMode = "wake"
+		}
+		return res, nil
+	}
+
+	if isStopMicPhrase(lower) {
+		reply := "Microfone desligado!"
+		ttsEngine, durMs := "muted", 0
+		if speak {
+			ttsEngine, durMs = va.speakAsync(reply)
+		}
+		return VoiceResult{
+			Transcript: transcript,
+			Reply:      reply,
+			Actions:    []string{"voice_stop"},
+			Provider:   "local-voice-cmd",
+			TTS:        ttsEngine,
+			DurationMs: durMs,
+			VoiceMode:  "stop",
+		}, nil
+	}
+
+	if isSleepPhrase(lower) {
+		reply := "Beleza, fiquei em espera. É só chamar Francisca quando precisar!"
+		ttsEngine, durMs := "muted", 0
+		if speak {
+			ttsEngine, durMs = va.speakAsync(reply)
+		}
+		return VoiceResult{
+			Transcript: transcript,
+			Reply:      reply,
+			Actions:    []string{"voice_sleep"},
+			Provider:   "local-voice-cmd",
+			TTS:        ttsEngine,
+			DurationMs: durMs,
+			VoiceMode:  "sleep",
+		}, nil
+	}
+
 	return va.ProcessText(transcript, speak)
 }

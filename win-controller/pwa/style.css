@@ -643,6 +643,15 @@ html, body {
   background: radial-gradient(circle at 35% 35%, #fdf2f8, #f472b6 55%, #db2777 100%);
   animation: orbSpeak 0.6s ease-in-out infinite alternate;
 }
+.voice-orb.sleeping {
+  opacity: 0.55;
+  border-color: rgba(148, 163, 184, 0.55);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+.voice-orb.sleeping .orb-core {
+  background: radial-gradient(circle at 35% 35%, #cbd5e1, #64748b 65%, #334155 100%);
+  box-shadow: none;
+}
 @keyframes orbPulse {
   0%, 100% { transform: scale(1); opacity: 0.7; }
   50% { transform: scale(1.16); opacity: 0.2; }

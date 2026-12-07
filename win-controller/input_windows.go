@@ -402,8 +402,25 @@ func (w *WinInputInjector) Launch(id string) error {
 				return err
 			}
 		} else {
-			if err := shellOpen("roblox-player:"); err != nil {
-				return err
+			opened := false
+			home := os.Getenv("USERPROFILE")
+			for _, lnk := range []string{
+				filepath.Join(home, "Desktop", "Roblox.lnk"),
+				filepath.Join(home, "Desktop", "Roblox Player.lnk"),
+			} {
+				if _, err := os.Stat(lnk); err == nil {
+					if err := shellOpen(lnk); err == nil {
+						opened = true
+						break
+					}
+				}
+			}
+			if !opened {
+				if err := shellOpen(`shell:AppsFolder\ROBLOXCORPORATION.ROBLOX_55nm5eh3cm0pr!App`); err != nil {
+					if err2 := shellOpen("roblox-player:"); err2 != nil {
+						return err2
+					}
+				}
 			}
 		}
 		go focusRoblox()
