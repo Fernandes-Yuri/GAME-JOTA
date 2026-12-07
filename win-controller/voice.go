@@ -20,7 +20,7 @@ const (
 	deepseekChatURL = "https://api.deepseek.com/chat/completions"
 
 	groqSTTModel      = "whisper-large-v3-turbo"
-	groqChatModel     = "llama-3.3-70b-versatile"
+	groqChatModel     = "openai/gpt-oss-120b"
 	deepseekChatModel = "deepseek-chat"
 )
 
@@ -402,7 +402,10 @@ func (va *VoiceAssistant) callOpenAICompat(endpoint, apiKey, model string, messa
 		"tools":       voiceToolDefinitions(),
 		"tool_choice": "auto",
 		"temperature": 0.4,
-		"max_tokens":  180,
+		"max_tokens":  300,
+	}
+	if strings.Contains(model, "gpt-oss") {
+		reqBody["reasoning_effort"] = "low"
 	}
 	rawReq, err := json.Marshal(reqBody)
 	if err != nil {
