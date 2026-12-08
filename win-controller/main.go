@@ -124,6 +124,16 @@ func (s *ControllerServer) BroadcastJSON(v any) {
 }
 
 func (s *ControllerServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Log only fixed page paths, never pairing tokens or query strings.
+	switch r.URL.Path {
+	case "/", "/controller", "/index.html", "/diagnostic.html":
+		log.Printf("[PWA] page=%s tls=%t client=%s", r.URL.Path, r.TLS != nil, r.RemoteAddr)
+	case "/diagnostic-ready":
+		log.Printf("[PWA] diagnostic JavaScript executed client=%s", r.RemoteAddr)
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if strings.HasSuffix(r.URL.Path, ".png") {
 		w.Header().Set("Cache-Control", "public, max-age=86400")
 	} else {
