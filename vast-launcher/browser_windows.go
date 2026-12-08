@@ -14,7 +14,7 @@ func openApp(target, dir string) error {
 		if _, e := os.Stat(edge); e != nil {
 			continue
 		}
-		cmd := exec.Command(edge, "--app="+target, "--start-fullscreen", "--no-first-run", "--disable-background-mode", "--user-data-dir="+filepath.Join(dir, "edge-profile"))
+		cmd := exec.Command(edge, "--kiosk", target, "--edge-kiosk-type=fullscreen", "--kiosk-idle-timeout-minutes=0", "--no-first-run", "--disable-background-mode", "--user-data-dir="+filepath.Join(dir, "edge-profile"))
 		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 		return cmd.Start()
 	}

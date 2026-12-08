@@ -113,7 +113,7 @@ func (a *app) initialize() {
 	}
 	offers, e := a.client.SearchOffers(160, 0.25)
 	if e != nil || len(offers) == 0 {
-		a.set("error", "Nenhuma GPU BR disponível até US$ 0,25/h. Reabra para tentar novamente.")
+		a.set("error", "Nenhuma GPU BR disponível até US$ 0,25/h. Tente novamente em instantes.")
 		return
 	}
 	a.mu.Lock()
@@ -195,6 +195,7 @@ func (a *app) connect() {
 				a.proxy = p
 				a.mu.Unlock()
 				a.set("playing", "Boa partida!")
+				go a.monitor(check, target)
 				return
 			}
 		}
@@ -214,6 +215,12 @@ func (a *app) handler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		http.SetCookie(w, &http.Cookie{Name: "jota", Value: a.token, HttpOnly: true, SameSite: http.SameSiteStrictMode, Path: "/"})
+		a.mu.Lock()
+		if a.state.Phase == "playing" {
+			a.state.Phase = "existing"
+			a.state.Message = "Sua sessão está disponível"
+		}
+		a.mu.Unlock()
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		io.WriteString(w, ui)
 		return
@@ -236,6 +243,21 @@ func (a *app) handler(w http.ResponseWriter, r *http.Request) {
 			a.mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
 			json.NewEncoder(w).Encode(s)
+		case "/ui/retry":
+			go func() {
+				a.mu.Lock()
+				allowed := a.state.Phase == "error" || a.state.Phase == "ended"
+				if allowed {
+					a.cancelled = false
+					a.state.Phase = "loading"
+					a.state.Started = time.Now()
+				}
+				a.mu.Unlock()
+				if allowed {
+					a.initialize()
+				}
+			}()
+			w.WriteHeader(202)
 		case "/ui/continue":
 			go func() {
 				a.operation.Lock()
@@ -347,4 +369,41 @@ func selkiesPassword() string {
 	exe, _ := os.Executable()
 	b, _ := os.ReadFile(filepath.Join(filepath.Dir(exe), "selkies_password"))
 	return strings.TrimSpace(string(b))
+}
+
+// Detect a dead stream even when the console window itself is still responsive.
+func (a *app) monitor(client *http.Client, target *url.URL) {
+	failures := 0
+	for {
+		time.Sleep(20 * time.Second)
+		a.mu.Lock()
+		playing := a.state.Phase == "playing"
+		a.mu.Unlock()
+		if !playing {
+			return
+		}
+		req, _ := http.NewRequest("GET", target.String(), nil)
+		req.SetBasicAuth("ubuntu", selkiesPassword())
+		resp, err := client.Do(req)
+		ok := err == nil && resp.StatusCode == 200
+		if resp != nil {
+			resp.Body.Close()
+		}
+		if ok {
+			failures = 0
+		} else {
+			failures++
+		}
+		if failures >= 3 {
+			a.operation.Lock()
+			a.mu.Lock()
+			playing = a.state.Phase == "playing"
+			a.mu.Unlock()
+			if playing {
+				a.destroy("Conexão com o Selkies perdida")
+			}
+			a.operation.Unlock()
+			return
+		}
+	}
 }

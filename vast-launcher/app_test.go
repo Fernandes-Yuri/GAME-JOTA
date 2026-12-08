@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -77,5 +78,27 @@ func TestDestroyDoesNotClaimZeroOnAPIFailure(t *testing.T) {
 	case <-done:
 	case <-time.After(7 * time.Second):
 		t.Fatal("cleanup did not recover")
+	}
+}
+
+func TestCreatePayload(t *testing.T) {
+	c := &VastClient{HTTP: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		data, _ := io.ReadAll(r.Body)
+		var payload map[string]any
+		if err := json.Unmarshal(data, &payload); err != nil {
+			t.Fatal(err)
+		}
+		if r.Method != "PUT" || r.URL.Path != "/api/v0/asks/99/" || payload["runtype"] != "args" || payload["onstart"] != "/bin/bash" {
+			t.Fatal("wrong provisioning contract")
+		}
+		args := payload["args"].([]any)
+		if len(args) != 2 || args[1] != selkiesBoot {
+			t.Fatal("missing multiline env workaround")
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"success":true,"new_contract":123}`)), Header: make(http.Header)}, nil
+	})}}
+	id, err := c.CreateInstance(99, 160, defaultImage, "test")
+	if err != nil || id != 123 {
+		t.Fatalf("%d %v", id, err)
 	}
 }
