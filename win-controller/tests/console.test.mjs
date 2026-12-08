@@ -170,7 +170,7 @@ function boot(options = {}) {
   ELEMENT_IDS.forEach((id) => ensureElement(id));
   // Classes iniciais do index.html (o controller conta com elas até interagir)
   ["mouseView", "openGameBtn", "installGuide", "pairModal", "rotateGate",
-    "qrVideo", "qrCanvas", "consoleCluster", "virtualKbd", "spellingCard", "voiceToast"].forEach((id) => {
+    "qrVideo", "qrCanvas", "consoleCluster", "virtualKbd", "spellingCard", "voiceToast", "hudDrawer"].forEach((id) => {
     ensureElement(id).classList.add("hidden");
   });
   ensureElement("stickBase").rect = { left: 0, top: 0, width: 156, height: 156 };
@@ -468,4 +468,45 @@ test("ignored audio resumes listening immediately and keeps the voice toast hidd
     assert.equal(voiceOrb.classList.contains("speaking"), !silent);
     assert.equal(voiceToast.classList.contains("hidden"), silent);
   }
+});
+
+test("HUD overflow drawer, mic-active edge guard, and rotated viewport clamping", async () => {
+  const processor = { connect() {} };
+  class FakeAudioContext {
+    createMediaStreamSource() { return { connect() {} }; }
+    createScriptProcessor() { return processor; }
+    createGain() { return { gain: {}, connect() {} }; }
+  }
+  const e = boot({
+    innerWidth: 375,
+    innerHeight: 667,
+    globals: {
+      AudioContext: FakeAudioContext,
+      navigator: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } },
+    },
+  });
+  const { appRoot, hudMoreBtn, hudDrawer, forceRotateBtn, voiceOrb } = e.elements;
+
+  // Forced rotation clamps appRoot dimensions strictly to 667x375
+  e.fireClick(forceRotateBtn);
+  assert.equal(appRoot.classList.contains("rotated"), true);
+  assert.equal(appRoot.style.width, "667px");
+  assert.equal(appRoot.style.height, "375px");
+
+  // HUD overflow drawer opens and closes
+  assert.equal(hudDrawer.classList.contains("hidden"), true);
+  e.fireClick(hudMoreBtn);
+  assert.equal(hudDrawer.classList.contains("hidden"), false);
+  e.fireClick(hudMoreBtn);
+  assert.equal(hudDrawer.classList.contains("hidden"), true);
+
+  // Activating mic adds mic-active class (shifts safe edges away from iOS yellow mic bar), stopping removes it
+  e.fireTouch(voiceOrb, "touchstart", [{ id: 1 }]);
+  e.fireTouch(voiceOrb, "touchend", [{ id: 1 }]);
+  await Promise.resolve();
+  assert.equal(appRoot.classList.contains("mic-active"), true);
+
+  e.fireTouch(voiceOrb, "touchstart", [{ id: 2 }]);
+  e.fireTouch(voiceOrb, "touchend", [{ id: 2 }]);
+  assert.equal(appRoot.classList.contains("mic-active"), false);
 });
