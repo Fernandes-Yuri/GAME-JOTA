@@ -18,9 +18,11 @@ RUN dpkg --add-architecture i386 \
         libvulkan1:i386 \
         mesa-vulkan-drivers \
         mesa-vulkan-drivers:i386 \
+        openssh-server \
         vulkan-tools \
         xterm \
         zenity \
+    && mkdir -p /run/sshd \
     && curl -fsSL -o /tmp/steam.deb https://cdn.fastly.steamstatic.com/client/installer/steam.deb \
     && (dpkg -i /tmp/steam.deb || apt-get install -f -y --no-install-recommends) \
     && rm -f /tmp/steam.deb \

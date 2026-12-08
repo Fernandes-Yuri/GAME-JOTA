@@ -227,6 +227,7 @@ func (c *VastClient) CreateInstance(offerID, diskGB int, image, label string) (i
 		"onstart":   "/bin/bash",
 		"args":      []string{"-lc", selkiesBoot},
 		"env": map[string]string{
+			"-p 22:22":              "1",
 			"-p 8080:8080":          "1",
 			"PASSWD":                selkiesPassword(),
 			"SELKIES_ENABLE_RESIZE": "true",
@@ -279,4 +280,4 @@ func (c *VastClient) DestroyInstance(id int) error {
 
 // Selkies 2.2.1 persists env line-by-line, breaking on Vast's multiline SSH
 // variables. Keep complete values by using NUL delimiters before s6 starts.
-const selkiesBoot = `python3 -c 'from pathlib import Path; p=Path("/etc/container-entrypoint.sh"); s=p.read_text(); old="env | sort | while IFS= read -r kv; do"; new="env -0 | sort -z | while IFS= read -r -d "+chr(39)+chr(39)+" kv; do"; assert old in s or new in s, "Unsupported Selkies entrypoint"; p.write_text(s.replace(old,new))' && exec /etc/container-entrypoint.sh`
+const selkiesBoot = `mkdir -p /run/sshd && (/usr/sbin/sshd || true) && python3 -c 'from pathlib import Path; p=Path("/etc/container-entrypoint.sh"); s=p.read_text(); old="env | sort | while IFS= read -r kv; do"; new="env -0 | sort -z | while IFS= read -r -d "+chr(39)+chr(39)+" kv; do"; assert old in s or new in s, "Unsupported Selkies entrypoint"; p.write_text(s.replace(old,new))' && exec /etc/container-entrypoint.sh`
