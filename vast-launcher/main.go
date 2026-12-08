@@ -41,6 +41,7 @@ type Offer struct {
 
 type Instance struct {
 	ID           int                      `json:"id"`
+	StartDate    float64                  `json:"start_date"`
 	Label        string                   `json:"label"`
 	ActualStatus string                   `json:"actual_status"`
 	GPUName      string                   `json:"gpu_name"`
@@ -139,12 +140,15 @@ func (c *VastClient) ListInstances() ([]Instance, error) {
 		return nil, fmt.Errorf("Vast.ai retornou HTTP %d", code)
 	}
 	var resp struct {
-		Instances []Instance `json:"instances"`
+		Instances *[]Instance `json:"instances"`
 	}
 	if err := json.Unmarshal(data, &resp); err != nil {
 		return nil, err
 	}
-	return resp.Instances, nil
+	if resp.Instances == nil {
+		return nil, fmt.Errorf("Vast.ai retornou lista de instâncias inválida")
+	}
+	return *resp.Instances, nil
 }
 
 func (c *VastClient) SearchOffers(diskGB int, maxDph float64) ([]Offer, error) {

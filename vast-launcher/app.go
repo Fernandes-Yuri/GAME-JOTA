@@ -80,7 +80,10 @@ func deadline(i Instance) time.Time {
 	if _, e := fmt.Sscanf(strings.TrimPrefix(i.Label, labelPrefix+"-until-"), "%d", &epoch); e == nil && epoch > 0 {
 		return time.Unix(epoch, 0)
 	}
-	return time.Now().Add(6 * time.Hour)
+	if i.StartDate > 0 {
+		return time.Unix(int64(i.StartDate), 0).Add(6 * time.Hour)
+	}
+	return time.Now() // Unknown age: fail closed instead of granting another six hours.
 }
 func (a *app) initialize() {
 	a.operation.Lock()

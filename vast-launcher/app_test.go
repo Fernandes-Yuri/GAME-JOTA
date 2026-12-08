@@ -102,3 +102,16 @@ func TestCreatePayload(t *testing.T) {
 		t.Fatalf("%d %v", id, err)
 	}
 }
+
+func TestLegacyDeadlineAndMalformedList(t *testing.T) {
+	start := time.Now().Add(-7 * time.Hour).Unix()
+	if !deadline(Instance{StartDate: float64(start)}).Before(time.Now()) {
+		t.Fatal("old session extended")
+	}
+	c := &VastClient{HTTP: &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"success":false}`)), Header: make(http.Header)}, nil
+	})}}
+	if _, err := c.ListInstances(); err == nil {
+		t.Fatal("malformed response mistaken for zero instances")
+	}
+}
