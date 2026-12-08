@@ -16,7 +16,7 @@ import (
 const (
 	vastAPIBase   = "https://console.vast.ai/api/v0"
 	vastAPIBaseV1 = "https://console.vast.ai/api/v1"
-	defaultImage  = "ghcr.io/selkies-project/selkies/desktop:2.2.1-ubuntu26.04"
+	defaultImage  = "ghcr.io/fernandes-yuri/game-jota-steam:latest"
 	labelPrefix   = "game-jota-steam"
 )
 
