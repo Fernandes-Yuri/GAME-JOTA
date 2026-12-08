@@ -231,6 +231,18 @@ func (c *VastClient) CreateInstance(offerID, diskGB int, image, label string) (i
 	return resp.NewContract, nil
 }
 
+func (c *VastClient) SetInstanceState(id int, state string) error {
+	path := fmt.Sprintf("/instances/%d/", id)
+	data, code, err := c.do("PUT", path, map[string]string{"state": state})
+	if err != nil {
+		return err
+	}
+	if code >= 300 {
+		return fmt.Errorf("HTTP %d: %s", code, string(data))
+	}
+	return nil
+}
+
 func (c *VastClient) DestroyInstance(id int) error {
 	path := fmt.Sprintf("/instances/%d/", id)
 	_, code, err := c.do("DELETE", path, nil)

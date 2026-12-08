@@ -51,6 +51,24 @@ func (a *app) list() ([]Instance, error) {
 	}
 	return own, e
 }
+func (a *app) pause() {
+	a.set("closing", "Pausando GPU (mantendo jogos no disco)…")
+	a.mu.Lock()
+	a.proxy = nil
+	a.mu.Unlock()
+	list, e := a.list()
+	if e != nil || len(list) == 0 {
+		a.set("error", "Nenhuma GPU ativa para pausar.")
+		return
+	}
+	for _, i := range list {
+		if err := a.client.SetInstanceState(i.ID, "stopped"); err != nil {
+			a.set("error", "Não foi possível pausar a GPU. Tente novamente.")
+			return
+		}
+	}
+	a.set("paused", "GPU pausada • Jogos mantidos no disco (apenas armazenamento segue cobrando)")
+}
 func (a *app) destroy(message string) {
 	a.mu.Lock()
 	a.proxy = nil
@@ -268,9 +286,28 @@ func (a *app) handler(w http.ResponseWriter, r *http.Request) {
 				a.mu.Lock()
 				phase := a.state.Phase
 				a.mu.Unlock()
-				if phase == "existing" {
+				if phase == "existing" || phase == "paused" {
+					if list, e := a.list(); e == nil && len(list) > 0 {
+						if list[0].ActualStatus != "running" {
+							a.set("loading", "Religando GPU pausada…")
+							_ = a.client.SetInstanceState(list[0].ID, "running")
+						}
+					}
 					a.connect()
 				}
+			}()
+			w.WriteHeader(202)
+		case "/ui/pause":
+			a.mu.Lock()
+			a.cancelled = true
+			a.mu.Unlock()
+			go func() {
+				a.operation.Lock()
+				defer a.operation.Unlock()
+				a.pause()
+				a.mu.Lock()
+				a.cancelled = false
+				a.mu.Unlock()
 			}()
 			w.WriteHeader(202)
 		case "/ui/restart":
