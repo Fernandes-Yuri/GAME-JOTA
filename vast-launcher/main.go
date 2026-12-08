@@ -151,7 +151,7 @@ func (c *VastClient) ListInstances() ([]Instance, error) {
 	return *resp.Instances, nil
 }
 
-func (c *VastClient) SearchOffers(diskGB int, maxDph float64) ([]Offer, error) {
+func (c *VastClient) searchOffersInRegions(diskGB int, maxDph float64, regions []string) ([]Offer, error) {
 	q := map[string]any{
 		"verified":          map[string]any{"eq": true},
 		"external":          map[string]any{"eq": false},
@@ -162,11 +162,13 @@ func (c *VastClient) SearchOffers(diskGB int, maxDph float64) ([]Offer, error) {
 		"inet_down":         map[string]any{"gte": 200},
 		"reliability2":      map[string]any{"gte": 0.95},
 		"dph_total":         map[string]any{"lte": maxDph},
-		"geolocation":       map[string]any{"in": []string{"BR"}},
 		"order":             [][]string{{"dph_total", "asc"}},
 		"type":              "on-demand",
 		"limit":             10,
 		"allocated_storage": diskGB,
+	}
+	if len(regions) > 0 {
+		q["geolocation"] = map[string]any{"in": regions}
 	}
 	qb, _ := json.Marshal(q)
 	path := "/bundles/?q=" + url.QueryEscape(string(qb))
@@ -193,6 +195,26 @@ func (c *VastClient) SearchOffers(diskGB int, maxDph float64) ([]Offer, error) {
 		return filtered[i].DphTotal < filtered[j].DphTotal
 	})
 	return filtered, nil
+}
+
+func (c *VastClient) SearchOffers(diskGB int, maxDph float64) ([]Offer, error) {
+	tiers := [][]string{
+		{"BR"},
+		{"US", "CA", "CL", "AR", "CO"},
+		nil,
+	}
+	var lastErr error
+	for _, regions := range tiers {
+		offers, err := c.searchOffersInRegions(diskGB, maxDph, regions)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if len(offers) > 0 {
+			return offers, nil
+		}
+	}
+	return nil, lastErr
 }
 
 func (c *VastClient) CreateInstance(offerID, diskGB int, image, label string) (int, error) {
