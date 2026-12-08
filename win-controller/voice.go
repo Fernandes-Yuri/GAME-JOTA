@@ -19,16 +19,17 @@ const (
 	groqChatURL     = "https://api.groq.com/openai/v1/chat/completions"
 	deepseekChatURL = "https://api.deepseek.com/chat/completions"
 
-	groqSTTModel      = "whisper-large-v3-turbo"
-	groqChatModel     = "llama-3.3-70b-versatile"
-	deepseekChatModel = "deepseek-chat"
+	groqSTTModel         = "whisper-large-v3-turbo"
+	groqSTTFallbackModel = "whisper-large-v3"
+	groqChatModel        = "openai/gpt-oss-120b"
+	deepseekChatModel    = "deepseek-chat"
 )
 
 const assistantSystemPrompt = `Você é a Íris, assistente de voz divertida e direta do console GAME-JOTA na TV da sala.
 Regras obrigatórias:
 1. Fale sempre em português do Brasil, de forma natural, amigável e CURTA (no máximo 1 a 2 frases curtas), pois sua resposta será falada na TV durante o jogo.
 2. NUNCA use markdown, asteriscos, listas ou emojis na resposta falada.
-3. Quando o usuário pedir uma ação no PC ou controle (abrir Roblox, tela cheia, volume, trocar modo, fechar jogo, ver status, desligar/reiniciar PC, pausar assistente), USE a ferramenta correspondente.
+3. Quando o usuário pedir uma ação no PC ou controle (abrir Roblox, tela cheia, volume, trocar modo, adaptar/colocar botões do controle como J, L, Q, F, modo luta ou modo poderes, fechar jogo, ver status, desligar/reiniciar PC, pausar assistente), USE a ferramenta correspondente.
 4. Para desligar ou reiniciar o PC (system_power), NUNCA passe confirmed=true na primeira vez; pergunte primeiro se o usuário tem certeza e só passe confirmed=true se ele confirmar explicitamente.
 5. REGRA DE AJUDA NA ESCRITA: NUNCA preencha nem digite nomes de jogos ou palavras no lugar da criança. Sempre que ela perguntar como se escreve uma palavra, pedir ajuda para escrever ou quiser pesquisar um jogo (ex.: Blox Fruits, Brookhaven, Adopt Me, corrida, futebol), USE a ferramenta show_spelling_card com a palavra correta em CAIXA ALTA para mostrar o card transparente grande na tela, fale a palavra (e soletre se ela pedir) e incentive que ela mesma digite olhando o card. Se pedir para fechar ou tirar a palavra da tela, use hide_spelling_card.
 6. Interprete com tolerância a fala infantil, erros de pronúncia e transcrições fonéticas do Whisper: "bloquis fruts" é BLOX FRUITS, "brok reven" é BROOKHAVEN, "adote mi" é ADOPT ME, "dors" é DOORS e "pók" é Poki. Se houver um pedido claro de ajuda, jogo ou escrita, responda normalmente, mesmo sem ouvir seu nome. Para ajudar a escrever, use show_spelling_card com a grafia correta em CAIXA ALTA, sem digitar no lugar da criança.
@@ -244,6 +245,44 @@ func voiceToolDefinitions() []map[string]any {
 		{
 			"type": "function",
 			"function": map[string]any{
+				"name":        "configure_buttons",
+				"description": "Adapta os botões dinâmicos do controle do Roblox ao vivo no celular e salva para o jogo atual (ex.: modo luta com J e L, modo poderes Z/X/C/V, modo itens 1-4, ou teclas personalizadas).",
+				"parameters": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"preset_id": map[string]any{
+							"type":        "string",
+							"enum":        []string{"default", "fight", "powers", "items"},
+							"description": "Preset pronto: default (Padrão Q/F/R/1/2), fight (Luta J/L/K/Q/F), powers (Poderes F/Z/X/C/V), items (Itens Q/1/2/3/4).",
+						},
+						"top_key": map[string]any{
+							"type":        "string",
+							"description": "Tecla do botão de cima do diamante (ex.: q, j, z, 1).",
+						},
+						"left_key": map[string]any{
+							"type":        "string",
+							"description": "Tecla do botão esquerdo do diamante (ex.: l, x, shift, 2).",
+						},
+						"right_key": map[string]any{
+							"type":        "string",
+							"description": "Tecla do botão direito do diamante (ex.: k, c, e, 3).",
+						},
+						"extra_keys": map[string]any{
+							"type":        "array",
+							"items":       map[string]any{"type": "string"},
+							"description": "Até 4 teclas extras na barrinha dinâmica (ex.: [\"j\", \"l\", \"k\", \"f\"] ou [\"z\", \"x\", \"c\", \"v\"]).",
+						},
+						"name": map[string]any{
+							"type":        "string",
+							"description": "Nome curto opcional do conjunto de botões (ex.: Luta, Blox Fruits).",
+						},
+					},
+				},
+			},
+		},
+		{
+			"type": "function",
+			"function": map[string]any{
 				"name":        "show_spelling_card",
 				"description": "Mostra um card transparente grande em CAIXA ALTA na TV e no celular com a palavra ou nome do jogo para a criança ler e digitar sozinha (nunca digita no lugar dela).",
 				"parameters": map[string]any{
@@ -308,13 +347,7 @@ func voiceToolDefinitions() []map[string]any {
 	}
 }
 
-func (va *VoiceAssistant) groqTranscribe(audio []byte, filename string) (string, error) {
-	if va.cfg.GroqAPIKey == "" {
-		return "", fmt.Errorf("GROQ_API_KEY not configured for STT")
-	}
-	if filename == "" {
-		filename = "voice.m4a"
-	}
+func (va *VoiceAssistant) groqTranscribeModel(audio []byte, filename, model string) (string, error) {
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
 	part, err := mw.CreateFormFile("file", filename)
@@ -324,7 +357,7 @@ func (va *VoiceAssistant) groqTranscribe(audio []byte, filename string) (string,
 	if _, err := part.Write(audio); err != nil {
 		return "", err
 	}
-	_ = mw.WriteField("model", groqSTTModel)
+	_ = mw.WriteField("model", model)
 	_ = mw.WriteField("language", "pt")
 	_ = mw.WriteField("response_format", "json")
 	if err := mw.Close(); err != nil {
@@ -337,7 +370,7 @@ func (va *VoiceAssistant) groqTranscribe(audio []byte, filename string) (string,
 	}
 	req.Header.Set("Authorization", "Bearer "+va.cfg.GroqAPIKey)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
-	req.Header.Set("User-Agent", "Mozilla/5.0")
+	req.Header.Set("User-Agent", "GAME-JOTA/1.0")
 
 	resp, err := va.client.Do(req)
 	if err != nil {
@@ -346,7 +379,7 @@ func (va *VoiceAssistant) groqTranscribe(audio []byte, filename string) (string,
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode >= 300 {
-		return "", fmt.Errorf("groq stt status %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		return "", fmt.Errorf("groq stt (%s) status %d: %s", model, resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
 	var parsed struct {
 		Text string `json:"text"`
@@ -357,6 +390,30 @@ func (va *VoiceAssistant) groqTranscribe(audio []byte, filename string) (string,
 	return strings.TrimSpace(parsed.Text), nil
 }
 
+func (va *VoiceAssistant) groqTranscribe(audio []byte, filename string) (string, error) {
+	if va.cfg.GroqAPIKey == "" {
+		return "", fmt.Errorf("GROQ_API_KEY not configured for STT")
+	}
+	if filename == "" {
+		filename = "voice.m4a"
+	}
+	t0 := time.Now()
+	text, err := va.groqTranscribeModel(audio, filename, groqSTTModel)
+	if err == nil {
+		log.Printf("[VOICE][STT] ok model=%s ms=%d bytes=%d text=%q", groqSTTModel, time.Since(t0).Milliseconds(), len(audio), text)
+		return text, nil
+	}
+	log.Printf("[VOICE][STT] primary failed (%v), trying fallback %s", err, groqSTTFallbackModel)
+	t1 := time.Now()
+	text2, err2 := va.groqTranscribeModel(audio, filename, groqSTTFallbackModel)
+	if err2 == nil {
+		log.Printf("[VOICE][STT] fallback ok model=%s ms=%d text=%q", groqSTTFallbackModel, time.Since(t1).Milliseconds(), text2)
+		return text2, nil
+	}
+	log.Printf("[VOICE][STT] fallback failed: %v", err2)
+	return "", err2
+}
+
 func (va *VoiceAssistant) callOpenAICompat(endpoint, apiKey, model string, messages []chatMessage) (chatMessage, error) {
 	reqBody := map[string]any{
 		"model":       model,
@@ -364,7 +421,10 @@ func (va *VoiceAssistant) callOpenAICompat(endpoint, apiKey, model string, messa
 		"tools":       voiceToolDefinitions(),
 		"tool_choice": "auto",
 		"temperature": 0.4,
-		"max_tokens":  180,
+		"max_tokens":  300,
+	}
+	if strings.Contains(model, "gpt-oss") {
+		reqBody["reasoning_effort"] = "low"
 	}
 	rawReq, err := json.Marshal(reqBody)
 	if err != nil {
@@ -376,7 +436,7 @@ func (va *VoiceAssistant) callOpenAICompat(endpoint, apiKey, model string, messa
 	}
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "Mozilla/5.0")
+	req.Header.Set("User-Agent", "GAME-JOTA/1.0")
 
 	resp, err := va.client.Do(req)
 	if err != nil {
@@ -400,19 +460,27 @@ func (va *VoiceAssistant) callOpenAICompat(endpoint, apiKey, model string, messa
 func (va *VoiceAssistant) callLLMWithFallback(messages []chatMessage) (chatMessage, string, error) {
 	var lastErr error
 	if va.cfg.GroqAPIKey != "" {
+		t0 := time.Now()
 		msg, err := va.callOpenAICompat(groqChatURL, va.cfg.GroqAPIKey, groqChatModel, messages)
-		if err == nil {
+		if err == nil && (strings.TrimSpace(msg.Content) != "" || len(msg.ToolCalls) > 0) {
+			log.Printf("[VOICE][LLM] ok provider=groq model=%s ms=%d tools=%d", groqChatModel, time.Since(t0).Milliseconds(), len(msg.ToolCalls))
 			return msg, "groq", nil
 		}
+		if err == nil {
+			err = fmt.Errorf("groq returned empty content without tool_calls")
+		}
 		lastErr = err
-		log.Printf("Voice Groq LLM failed, trying DeepSeek fallback: %v", err)
+		log.Printf("[VOICE][LLM] groq failed (%v), trying DeepSeek fallback", err)
 	}
 	if va.cfg.DeepSeekAPIKey != "" {
+		t1 := time.Now()
 		msg, err := va.callOpenAICompat(deepseekChatURL, va.cfg.DeepSeekAPIKey, deepseekChatModel, messages)
 		if err == nil {
+			log.Printf("[VOICE][LLM] fallback ok provider=deepseek model=%s ms=%d tools=%d", deepseekChatModel, time.Since(t1).Milliseconds(), len(msg.ToolCalls))
 			return msg, "deepseek", nil
 		}
 		lastErr = err
+		log.Printf("[VOICE][LLM] deepseek fallback failed: %v", err)
 	}
 	if lastErr == nil {
 		lastErr = fmt.Errorf("no LLM API key configured")
@@ -478,6 +546,30 @@ func (va *VoiceAssistant) executeTool(tc toolCall) (string, string) {
 			"profile": profile,
 		})
 		return fmt.Sprintf(`{"ok":true,"mode":%q,"profile":%q}`, mode, profile), "switch_mode:" + mode
+
+	case "configure_buttons":
+		if va.server.presets == nil {
+			return `{"ok":false,"error":"presets indisponiveis"}`, ""
+		}
+		presetID, _ := args["preset_id"].(string)
+		topKey, _ := args["top_key"].(string)
+		leftKey, _ := args["left_key"].(string)
+		rightKey, _ := args["right_key"].(string)
+		name, _ := args["name"].(string)
+		var extraKeys []string
+		if rawList, ok := args["extra_keys"].([]any); ok {
+			for _, item := range rawList {
+				if s, ok2 := item.(string); ok2 && strings.TrimSpace(s) != "" {
+					extraKeys = append(extraKeys, s)
+				}
+			}
+		}
+		preset, ok := va.server.presets.ConfigureCustom(presetID, topKey, leftKey, rightKey, extraKeys, name)
+		if !ok {
+			return `{"ok":false,"error":"nenhuma tecla valida informada"}`, ""
+		}
+		va.server.BroadcastJSON(va.server.presets.ActivePayload())
+		return fmt.Sprintf(`{"ok":true,"preset":%q,"top":%q,"left":%q,"right":%q}`, preset.Name, preset.TopBtn.Key, preset.LeftBtn.Key, preset.RightBtn.Key), "configure_buttons:" + preset.ID
 
 	case "show_spelling_card":
 		word, _ := args["word"].(string)
@@ -909,6 +1001,27 @@ func (va *VoiceAssistant) tryLocalCommand(transcript, norm string, speak bool) (
 		if strings.Contains(norm, p) {
 			va.server.BroadcastJSON(map[string]any{"type": "control_override", "mode": "gamepad", "profile": "console"})
 			return va.localReply(transcript, "Modo Console ativado!", "", []string{"switch_mode:gamepad"}, speak), true
+		}
+	}
+	// Dynamic Roblox button presets (local fast-path, instant)
+	if va.server.presets != nil {
+		for _, item := range []struct {
+			id      string
+			reply   string
+			phrases []string
+		}{
+			{"fight", "Ativei os botões de luta com J e L!", []string{"modo luta", "botoes de luta", "coloca j e l", "colocar j e l", "bota j e l"}},
+			{"powers", "Ativei os botões de poderes Z, X, C e V!", []string{"modo poderes", "modo poder", "modo blox fruits", "modo bloquis fruts", "botoes de poder"}},
+			{"items", "Ativei os botões de itens de 1 a 4!", []string{"modo itens", "botoes de itens", "coloca os numeros"}},
+			{"default", "Voltei os botões para o padrão!", []string{"botoes padrao", "controle padrao", "modo padrao"}},
+		} {
+			for _, p := range item.phrases {
+				if strings.Contains(norm, p) {
+					va.server.presets.SelectPreset(item.id)
+					va.server.BroadcastJSON(va.server.presets.ActivePayload())
+					return va.localReply(transcript, item.reply, "", []string{"configure_buttons:" + item.id}, speak), true
+				}
+			}
 		}
 	}
 	// Close game

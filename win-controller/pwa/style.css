@@ -27,7 +27,11 @@ html, body {
 .hidden { display: none !important; }
 
 .app-root {
-  --keyboard-height: min(236px, 63%);
+  --edge-top: max(6px, env(safe-area-inset-top));
+  --edge-right: max(12px, env(safe-area-inset-right));
+  --edge-bottom: max(10px, env(safe-area-inset-bottom));
+  --edge-left: max(12px, env(safe-area-inset-left));
+  --keyboard-height: min(218px, calc(100% - 56px));
   width: 100%;
   height: 100%;
   position: relative;
@@ -37,7 +41,15 @@ html, body {
   flex-direction: column;
 }
 
+.app-root.mic-active:not(.rotated) {
+  --edge-top: max(24px, env(safe-area-inset-top));
+}
+
 .app-root.rotated {
+  --edge-top: 6px;
+  --edge-right: 14px;
+  --edge-bottom: 10px;
+  --edge-left: 28px;
   width: 100vh;
   height: 100vw;
   position: fixed;
@@ -47,15 +59,21 @@ html, body {
   transform-origin: center center;
 }
 
-/* HUD COMPACTA (1 LINHA LIMPA PARA IPHONE 6S LANDSCAPE) */
+.app-root.rotated.mic-active {
+  --edge-left: 46px;
+}
+
+/* HUD COMPACTA (1 LINHA SEM QUEBRAS + MENU ⋯) */
 .hud {
-  padding: 5px 8px;
+  position: relative;
+  z-index: 70;
+  padding: var(--edge-top) var(--edge-right) 5px var(--edge-left);
   display: flex;
   flex-direction: column;
   gap: 0;
-  background: rgba(11, 17, 35, 0.94);
+  background: rgba(11, 17, 35, 0.95);
   border-bottom: 1px solid rgba(99, 132, 224, 0.28);
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
   font-size: 11px;
   flex-shrink: 0;
 }
@@ -64,32 +82,80 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: nowrap;
   gap: 6px;
   width: 100%;
   min-width: 0;
 }
 
 .hud-status-pill {
-  background: rgba(20, 31, 64, 0.85);
+  background: rgba(20, 31, 64, 0.88);
   border: 1px solid rgba(99, 132, 224, 0.3);
   border-radius: 999px;
-  padding: 3px 8px;
+  padding: 4px 8px;
   flex-shrink: 0;
+}
+
+.hud-status.online-hide {
+  display: none;
 }
 
 .hud-status-pill .pill {
   background: transparent;
   border: none;
-  padding: 0 0 0 3px;
+  padding: 0 0 0 2px;
   font-size: 10px;
+  font-weight: 700;
   color: #93c5fd;
 }
 
 .hud-group {
   display: flex;
   align-items: center;
+  flex-wrap: nowrap;
   gap: 4px;
   min-width: 0;
+  flex-shrink: 0;
+}
+
+.hud-more-btn {
+  padding: 5px 9px;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.hud-drawer {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: var(--edge-right);
+  min-width: 158px;
+  background: rgba(12, 19, 40, 0.98);
+  border: 1px solid rgba(96, 165, 250, 0.55);
+  border-radius: 12px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.65);
+  z-index: 92;
+}
+
+.hud-drawer-item {
+  border: 1px solid rgba(99, 132, 224, 0.35);
+  background: rgba(25, 38, 76, 0.9);
+  color: #f8fafc;
+  border-radius: 9px;
+  padding: 8px 11px;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: left;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+
+.hud-drawer-item.active {
+  background: linear-gradient(135deg, #2563eb, #4f46e5);
+  border-color: #93c5fd;
 }
 
 /* BOTÃO DE CICLO DE PERFIL (mantido para compatibilidade) */
@@ -335,6 +401,7 @@ html, body {
   display: flex;
   width: 100%;
   min-height: 0;
+  padding: 4px var(--edge-right) var(--edge-bottom) var(--edge-left);
 }
 
 .zone-left {
@@ -401,8 +468,8 @@ html, body {
   display: flex;
   align-items: stretch;
   justify-content: center;
-  padding: 10px 12px 10px 10px;
-  gap: 12px;
+  padding: 6px 0 2px 10px;
+  gap: 10px;
 }
 
 .camera-col {
@@ -490,7 +557,11 @@ html, body {
 .act-poki-a { background: radial-gradient(circle at 30% 30%, #22c55e, #15803d); border-color: #86efac; }
 .act-poki-b { background: radial-gradient(circle at 30% 30%, #f97316, #c2410c); border-color: #fdba74; }
 
-/* Cores próprias do perfil Roblox 3D (Correr âmbar, Ação azul, Ataque vermelho) */
+/* Cores próprias do perfil Roblox 3D (Topo dinâmico ciano, Correr âmbar, Ação azul, Ataque vermelho) */
+.app-root[data-profile="wasd"] #actTop {
+  background: radial-gradient(circle at 30% 30%, #06b6d4, #0e7490);
+  border-color: #67e8f9;
+}
 .app-root[data-profile="wasd"] #actLeft {
   background: radial-gradient(circle at 30% 30%, #f59e0b, #b45309);
   border-color: #fde68a;
@@ -578,8 +649,8 @@ html, body {
   flex: 1;
   display: flex;
   flex-direction: column;
-  padding: 10px;
-  gap: 10px;
+  padding: 8px var(--edge-right) var(--edge-bottom) var(--edge-left);
+  gap: 8px;
   min-height: 0;
 }
 
@@ -667,11 +738,62 @@ html, body {
   border-color: #93c5fd;
   color: #fff;
 }
-.app-root:not([data-profile="wasd"]) .camera-tools { display:none; }
+.app-root:not([data-profile="wasd"]) .camera-tools,
+.app-root:not([data-profile="wasd"]) .extra-keys-bar { display:none; }
+.hud-btn.hud-esc {
+  background: rgba(71, 85, 105, 0.9);
+  border-color: rgba(148, 163, 184, 0.55);
+  padding: 5px 7px;
+  font-size: 10px;
+}
+.extra-keys-bar {
+  display: flex;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.extra-key-btn {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  border-radius: 10px;
+  border: 1px solid rgba(96, 165, 250, 0.45);
+  background: linear-gradient(180deg, #1d2c5a 0%, #111b38 100%);
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.35);
+  transition: transform 0.05s ease, background 0.05s ease;
+}
+.extra-key-btn .btn-lbl { font-size: 13px; font-weight: 900; line-height: 1; }
+.extra-key-btn .btn-sub { font-size: 8px; opacity: 0.72; margin-top: 2px; line-height: 1; }
+.extra-key-btn.pressed {
+  transform: scale(0.93);
+  background: linear-gradient(180deg, #38bdf8 0%, #2563eb 100%);
+  border-color: #bae6fd;
+}
+.extra-preset-btn {
+  flex: 1.25;
+  min-width: 0;
+  height: 40px;
+  border-radius: 10px;
+  border: 1px solid rgba(167, 139, 250, 0.65);
+  background: linear-gradient(135deg, rgba(109, 40, 217, 0.85), rgba(37, 99, 235, 0.85));
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 0 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  touch-action: manipulation;
+}
 .sofa-bar {display:flex; flex-wrap:wrap; gap:4px; grid-column:1/-1;}
 .sofa-bar button,.system-bar button,.game-card {background:#232c3d;color:#fff;border:1px solid #475569;border-radius:10px;padding:10px;}
 .sofa-bar button {flex:1;padding:8px 5px;min-height:36px;}
-.games-view {padding:12px;flex:1;overflow:auto;}
+.games-view {padding:12px var(--edge-right) var(--edge-bottom) var(--edge-left);flex:1;overflow:auto;}
 .app-cards {display:flex;gap:12px;}
 .game-card {flex:1;min-height:100px;font-size:20px;}
 .game-card:disabled {opacity:.45;}
@@ -796,22 +918,20 @@ html, body {
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
 }
 
-/* Card transparente persistente para a criança ler e digitar sozinha (sempre horizontal dentro do appRoot) */
+/* Card transparente persistente para a criança ler e digitar sozinha (sempre contido nas margens seguras) */
 .spelling-card {
   position: absolute;
   top: 44px;
-  left: 50%;
+  left: calc(50% + (var(--edge-left) - var(--edge-right)) / 2);
   -webkit-transform: translate3d(-50%, 0, 0);
   transform: translate3d(-50%, 0, 0);
-  min-width: min(260px, 88%);
-  max-width: 88%;
+  min-width: min(240px, calc(100% - var(--edge-left) - var(--edge-right) - 12px));
+  max-width: calc(100% - var(--edge-left) - var(--edge-right) - 12px);
   padding: 8px 16px 10px;
   border-radius: 16px;
-  background: rgba(9, 14, 29, 0.78);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
+  background: rgba(9, 15, 32, 0.9);
   border: 2px solid rgba(56, 189, 248, 0.85);
-  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.55), 0 0 18px rgba(56, 189, 248, 0.25);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
   z-index: 98;
   pointer-events: none;
   text-align: center;
@@ -859,30 +979,28 @@ html, body {
 }
 .spelling-card.with-kbd {
   top: auto;
-  bottom: calc(var(--keyboard-height) + 6px);
+  bottom: calc(var(--keyboard-height) + var(--edge-bottom) + 6px);
   padding: 6px 14px 8px;
 }
 .spelling-card.with-kbd .spelling-word {
-  font-size: 26px;
+  font-size: 24px;
 }
 
-/* Teclado virtual horizontal estilo console (digitação em tempo real letra por letra) */
+/* Teclado virtual horizontal contido nas margens seguras (nunca encosta nas bordas nem na barra amarela do mic) */
 .virtual-kbd {
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  left: var(--edge-left);
+  right: var(--edge-right);
+  bottom: var(--edge-bottom);
   height: var(--keyboard-height);
   z-index: 95;
   -webkit-transform: translate3d(0, 0, 0);
   transform: translate3d(0, 0, 0);
-  background: rgba(8, 13, 28, 0.96);
-  border-top: 2px solid rgba(56, 189, 248, 0.55);
-  box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.7);
-  padding: 5px 8px 8px;
-  padding-right: max(8px, env(safe-area-inset-right));
-  padding-bottom: max(8px, env(safe-area-inset-bottom));
-  padding-left: max(8px, env(safe-area-inset-left));
+  background: rgba(8, 13, 28, 0.97);
+  border: 2px solid rgba(56, 189, 248, 0.55);
+  border-radius: 14px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
+  padding: 5px 8px 7px;
   display: flex;
   flex-direction: column;
   gap: 4px;

@@ -56,7 +56,7 @@
       tapToClick: false,
       stick: { up: "w", down: "s", left: "a", right: "d" },
       buttons: {
-        top: { key: "Escape", label: "MENU", sub: "ESC" },
+        top: { key: "q", label: "DASH", sub: "Q" },
         left: { key: "Shift_L", label: "CORRER", sub: "SHIFT" },
         right: { key: "e", label: "AÇÃO", sub: "E" },
         bottom: { key: "space", label: "PULAR", sub: "ESPAÇO" },
@@ -188,6 +188,7 @@
   var currentStreamUrl = null;
   var reconnectTimer = null;
   var failedAttempts = 0;
+  var wsOpenedAt = 0;
   var wsEverOpened = false;
   var isMouseMode = false;
   var isRotated = false;
@@ -508,9 +509,18 @@
   }
 
   function checkOrientationGate() {
-    if (appRoot) appRoot.style.width = isRotated ? window.innerHeight + "px" : "";
+    var vw = window.innerWidth || 667;
+    var vh = window.innerHeight || 375;
+    if (window.visualViewport) {
+      if (window.visualViewport.width && window.visualViewport.width < vw) vw = Math.floor(window.visualViewport.width);
+      if (window.visualViewport.height && window.visualViewport.height < vh) vh = Math.floor(window.visualViewport.height);
+    }
+    if (appRoot) {
+      appRoot.style.width = (isRotated ? vh : vw) + "px";
+      appRoot.style.height = (isRotated ? vw : vh) + "px";
+    }
     if (!rotateGate) return;
-    var isPortrait = window.innerHeight > window.innerWidth;
+    var isPortrait = vh > vw;
     var pairOpen = pairModal && !pairModal.classList.contains("hidden");
     // Exige paisagem (física OU girada via CSS) antes de liberar o controle
     if (!pairOpen && isPortrait && !isRotated) {
@@ -521,6 +531,9 @@
   }
 
   window.addEventListener("resize", checkOrientationGate);
+  if (window.visualViewport && window.visualViewport.addEventListener) {
+    window.visualViewport.addEventListener("resize", checkOrientationGate);
+  }
   window.addEventListener("orientationchange", function () {
     setTimeout(checkOrientationGate, 150);
   });
@@ -582,14 +595,19 @@
     var proto = window.location.protocol === "https:" ? "wss://" : "ws://";
     var url = proto + window.location.host + "/ws/controller?token=" + encodeURIComponent(token);
     wsEverOpened = false;
+    wsOpenedAt = 0;
     lastReceived = Date.now();
     ws = new WebSocket(url);
 
     ws.onopen = function () {
       wsEverOpened = true;
-      failedAttempts = 0;
+      wsOpenedAt = Date.now();
+      lastReceived = wsOpenedAt;
       if (connDot) connDot.className = "dot online";
-      if (connText) connText.textContent = "Conectado";
+      if (connText) {
+        connText.textContent = "OK";
+        connText.classList.add("online-hide");
+      }
     };
 
     ws.onmessage = function (ev) {
@@ -598,6 +616,8 @@
         var msg = JSON.parse(ev.data);
         if (msg.type === "context") {
           applyContext(msg);
+        } else if (msg.type === "button_preset" && msg.preset) {
+          applyButtonPreset(msg.preset);
         } else if (msg.type === "spelling_card") {
           renderSpellingCard(!!msg.visible, msg.word || "");
         } else if (msg.type === "control_override") {
@@ -644,15 +664,23 @@
     ws.onclose = function (ev) {
       if (connDot) connDot.className = "dot offline";
       releaseAllKeys(); resetStick();
+      if (wsOpenedAt && Date.now() - wsOpenedAt >= 30000) failedAttempts = 0;
       failedAttempts += 1;
-      if (connText) connText.textContent = "Reconectando...";
+      if (connText) {
+        connText.textContent = "Off";
+        connText.classList.remove("online-hide");
+      }
       clearTimeout(reconnectTimer);
-      reconnectTimer = setTimeout(connectWS, Math.min(failedAttempts, 3) * 1000);
+      reconnectTimer = setTimeout(connectWS, Math.min(30000, 1000 * Math.pow(2, Math.min(failedAttempts - 1, 5))));
     };
   }
 
   setInterval(function () {
-    if (!document.hidden && ws && ws.readyState <= 1 && Date.now() - lastReceived > 8000) {connectWS();return;}
+    if (!document.hidden && !reconnectTimer && ws && ws.readyState <= 1 &&
+        Date.now() - lastReceived > (ws.readyState === 0 ? 30000 : 15000)) {
+      ws.close(); // onclose applies the same backoff as network failures.
+      return;
+    }
     if (ws && ws.readyState === 1) {
       send({ type: "ping", ts: Date.now() });
     }
@@ -1172,11 +1200,40 @@
   var autoBtn = document.getElementById("autoBtn");
   var gamesView = document.getElementById("gamesView");
   var gamesOpen = false;
+  var hudMoreBtn = document.getElementById("hudMoreBtn");
+  var hudDrawer = document.getElementById("hudDrawer");
+  function closeHudDrawer() {
+    if (hudDrawer) hudDrawer.classList.add("hidden");
+    if (hudMoreBtn) hudMoreBtn.classList.remove("active");
+  }
+  if (hudMoreBtn && hudDrawer) {
+    hudMoreBtn.addEventListener("click", function (e) {
+      if (e && e.preventDefault) e.preventDefault();
+      if (e && e.stopPropagation) e.stopPropagation();
+      var open = hudDrawer.classList.contains("hidden");
+      hudDrawer.classList.toggle("hidden", !open);
+      hudMoreBtn.classList.toggle("active", open);
+    });
+    var drawerItems = hudDrawer.querySelectorAll ? hudDrawer.querySelectorAll("button") : [];
+    for (var di = 0; di < drawerItems.length; di++) {
+      drawerItems[di].addEventListener("click", function () {
+        setTimeout(closeHudDrawer, 60);
+      });
+    }
+    document.addEventListener("touchstart", function (e) {
+      if (!hudDrawer || hudDrawer.classList.contains("hidden")) return;
+      var t = e.target;
+      if (t === hudMoreBtn || t === hudDrawer) return;
+      if (hudDrawer.contains && hudDrawer.contains(t)) return;
+      closeHudDrawer();
+    });
+  }
+
   function showMode(mouse) {
     releaseAllKeys(); resetStick(); isMouseMode = mouse;
     gamepadView.classList.toggle("hidden", mouse || gamesOpen);
     mouseView.classList.toggle("hidden", !mouse || gamesOpen);
-    modeToggle.textContent = mouse ? "🖱️ Windows" : "🎮 Controle";
+    modeToggle.textContent = mouse ? "🖱️ Win" : "🎮 Pad";
   }
   function applyContext(msg) {
     pcInRoblox = (msg.app === "roblox");
@@ -1268,6 +1325,68 @@
       clearTimeout(timer);armed=false;btn.textContent=label;api("/api/system",{action:action});
     });
   })(systems[si]);
+  var extraKeyBtns = [
+    document.getElementById("extraKey0"),
+    document.getElementById("extraKey1"),
+    document.getElementById("extraKey2"),
+    document.getElementById("extraKey3")
+  ];
+  var presetCycleBtn = document.getElementById("presetCycleBtn");
+  function applyButtonPreset(preset) {
+    if (!preset) return;
+    releaseAllKeys();
+    var wasd = findProfile("wasd");
+    if (wasd) {
+      if (preset.top_btn && preset.top_btn.key) {
+        wasd.buttons.top = {
+          key: preset.top_btn.key,
+          label: preset.top_btn.label || String(preset.top_btn.key).toUpperCase(),
+          sub: preset.top_btn.sub || String(preset.top_btn.key).toUpperCase()
+        };
+      }
+      if (preset.left_btn && preset.left_btn.key) {
+        wasd.buttons.left = {
+          key: preset.left_btn.key,
+          label: preset.left_btn.label || String(preset.left_btn.key).toUpperCase(),
+          sub: preset.left_btn.sub || String(preset.left_btn.key).toUpperCase()
+        };
+      }
+      if (preset.right_btn && preset.right_btn.key) {
+        wasd.buttons.right = {
+          key: preset.right_btn.key,
+          label: preset.right_btn.label || String(preset.right_btn.key).toUpperCase(),
+          sub: preset.right_btn.sub || String(preset.right_btn.key).toUpperCase()
+        };
+      }
+      if (currentProfile && currentProfile.id === "wasd") {
+        renderProfile();
+      }
+    }
+    var extras = preset.extras || [];
+    for (var ei = 0; ei < extraKeyBtns.length; ei++) {
+      var ebtn = extraKeyBtns[ei];
+      if (!ebtn) continue;
+      var ecfg = extras[ei];
+      if (ecfg && ecfg.key) {
+        ebtn.classList.remove("hidden");
+        ebtn.setAttribute("data-key", ecfg.key);
+        setButtonContent(ebtn, ecfg.label || String(ecfg.key).toUpperCase(), ecfg.sub || String(ecfg.key).toUpperCase());
+      } else {
+        ebtn.classList.add("hidden");
+        if (ebtn.removeAttribute) ebtn.removeAttribute("data-key");
+      }
+    }
+    if (presetCycleBtn && preset.name) {
+      presetCycleBtn.textContent = "⚡ " + preset.name;
+    }
+  }
+  if (presetCycleBtn) {
+    presetCycleBtn.addEventListener("click", function (e) {
+      if (e && e.preventDefault) e.preventDefault();
+      send({ type: "set_button_preset", preset_id: "cycle" });
+    });
+  }
+
   var spellingCard = document.getElementById("spellingCard");
   var spellingWordEl = document.getElementById("spellingWord");
   var spellingCloseBtn = document.getElementById("spellingCloseBtn");
@@ -1585,6 +1704,7 @@
     xhr.send(blob);
   }
 
+  var syncOrbBounds = null;
   function stopVoiceStream(silent) {
     voiceStreamActive = false;
     voiceStandby = false;
@@ -1592,6 +1712,8 @@
     vadSpeaking = false;
     vadPreRoll = [];
     vadChunks = [];
+    if (appRoot) appRoot.classList.remove("mic-active");
+    if (syncOrbBounds) syncOrbBounds();
     clearTimeout(voiceResumeTimer);
     try { if (audioProcessor) audioProcessor.disconnect(); } catch (e) {}
     try { if (audioSource) audioSource.disconnect(); } catch (e) {}
@@ -1646,41 +1768,69 @@
       }
       safeSetItem(VOICE_AUTOSTART_KEY, "1");
       voiceAutoPending = false;
+      if (appRoot) appRoot.classList.add("mic-active");
+      if (syncOrbBounds) syncOrbBounds();
       audioStream = stream;
       audioSource = audioCtx.createMediaStreamSource(stream);
       audioProcessor = audioCtx.createScriptProcessor(4096, 1, 1);
       audioZeroGain = audioCtx.createGain();
       audioZeroGain.gain.value = 0;
 
+      // Pool fixo de 4 buffers para pré-roll: evita alocar Float32Array 11x/s em silêncio (alivia GC/RAM no iPhone 6s)
+      var preRollPool = [
+        new Float32Array(4096),
+        new Float32Array(4096),
+        new Float32Array(4096),
+        new Float32Array(4096)
+      ];
+      var preRollCount = 0;
+      var preRollWriteIdx = 0;
+      var lastOrbScale = 1;
+
       audioProcessor.onaudioprocess = function (ev) {
         if (!voiceStreamActive || voicePaused) return;
         var input = ev.inputBuffer.getChannelData(0);
-        var copy = new Float32Array(input.length);
+        var len = input.length;
         var sumSq = 0;
-        for (var i = 0; i < input.length; i++) {
+        for (var i = 0; i < len; i++) {
           var v = input[i];
-          copy[i] = v;
           sumSq += v * v;
         }
-        var rms = Math.sqrt(sumSq / input.length);
+        var rms = Math.sqrt(sumSq / len);
         var now = Date.now();
 
         if (orbCore) {
           var scale = 1 + Math.min(0.45, rms * 8);
-          orbCore.style.transform = "scale(" + scale.toFixed(2) + ")";
+          if (Math.abs(scale - lastOrbScale) >= 0.04 || (scale === 1 && lastOrbScale !== 1)) {
+            lastOrbScale = scale;
+            orbCore.style.transform = scale <= 1.01 ? "" : "scale(" + scale.toFixed(2) + ")";
+          }
         }
 
         if (rms >= VAD_THRESHOLD) {
           if (!vadSpeaking) {
             vadSpeaking = true;
             vadSpeechStart = now;
-            vadChunks = vadPreRoll.slice();
+            vadChunks = [];
+            var startIdx = preRollCount < 4 ? 0 : preRollWriteIdx;
+            for (var p = 0; p < preRollCount; p++) {
+              var slot = preRollPool[(startIdx + p) % 4];
+              var cloned = new Float32Array(slot.length);
+              cloned.set(slot);
+              vadChunks.push(cloned);
+            }
+            preRollCount = 0;
+            preRollWriteIdx = 0;
             if (!voiceStandby) setOrbState("hearing");
           }
           vadLastVoice = now;
-          vadChunks.push(copy);
+          var activeCopy = new Float32Array(len);
+          activeCopy.set(input);
+          vadChunks.push(activeCopy);
         } else if (vadSpeaking) {
-          vadChunks.push(copy);
+          var tailCopy = new Float32Array(len);
+          tailCopy.set(input);
+          vadChunks.push(tailCopy);
           var silenceElapsed = now - vadLastVoice;
           var speechElapsed = now - vadSpeechStart;
           if (silenceElapsed >= VAD_SILENCE_MS || speechElapsed >= VAD_MAX_SPEECH_MS) {
@@ -1688,7 +1838,8 @@
             var durSpeech = vadLastVoice - vadSpeechStart;
             vadSpeaking = false;
             vadChunks = [];
-            vadPreRoll = [];
+            preRollCount = 0;
+            preRollWriteIdx = 0;
             if (durSpeech >= VAD_MIN_SPEECH_MS) {
               var wav = encodeWav16k(chunksToSend, audioCtx.sampleRate || 44100);
               sendVoiceWav(wav);
@@ -1697,8 +1848,14 @@
             }
           }
         } else {
-          vadPreRoll.push(copy);
-          if (vadPreRoll.length > 4) vadPreRoll.shift();
+          var poolSlot = preRollPool[preRollWriteIdx];
+          if (!poolSlot || poolSlot.length !== len) {
+            poolSlot = new Float32Array(len);
+            preRollPool[preRollWriteIdx] = poolSlot;
+          }
+          poolSlot.set(input);
+          preRollWriteIdx = (preRollWriteIdx + 1) % 4;
+          if (preRollCount < 4) preRollCount += 1;
         }
       };
 
@@ -1732,21 +1889,26 @@
 
       function applyOrbPos(x, y) {
         var b = getBounds();
-        if (x < 8) x = 8;
+        var minY = voiceStreamActive ? 46 : 10;
+        var minX = 10;
+        if (x < minX) x = minX;
         if (x > b.maxX) x = b.maxX;
-        if (y < 8) y = 8;
+        if (y < minY) y = minY;
         if (y > b.maxY) y = b.maxY;
         orbX = Math.round(x);
         orbY = Math.round(y);
-        ratioX = b.maxX > 8 ? (orbX - 8) / (b.maxX - 8) : 0.5;
-        ratioY = b.maxY > 8 ? (orbY - 8) / (b.maxY - 8) : 0.5;
+        ratioX = b.maxX > minX ? (orbX - minX) / (b.maxX - minX) : 0.5;
+        ratioY = b.maxY > minY ? (orbY - minY) / (b.maxY - minY) : 0.5;
         voiceOrb.style.transform = "translate3d(" + orbX + "px," + orbY + "px,0)";
       }
 
       function applyFromRatio() {
         var b = getBounds();
-        applyOrbPos(8 + ratioX * (b.maxX - 8), 8 + ratioY * (b.maxY - 8));
+        var minY = voiceStreamActive ? 46 : 10;
+        var minX = 10;
+        applyOrbPos(minX + ratioX * (b.maxX - minX), minY + ratioY * (b.maxY - minY));
       }
+      syncOrbBounds = applyFromRatio;
 
       try {
         var saved = safeGetItem(ORB_POS_KEY);

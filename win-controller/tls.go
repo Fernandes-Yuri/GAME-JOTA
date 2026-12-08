@@ -1,26 +1,36 @@
 package main
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha1"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"fmt"
+	"log"
 	"math/big"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"time"
 )
 
 type LocalTLSBundle struct {
+	CertDir        string
 	CACertPath     string
 	ServerCertPath string
 	ServerKeyPath  string
 	CACertPEM      []byte
+
+	mu      sync.Mutex
+	tlsCert tls.Certificate
+	knownIP map[string]net.IP
 }
 
 func collectLocalIPs() []net.IP {
@@ -44,7 +54,7 @@ func collectLocalIPs() []net.IP {
 			continue
 		}
 		ip4 := ip.To4()
-		if ip4 == nil || ip4.IsLoopback() {
+		if ip4 == nil || ip4.IsLoopback() || ip4.IsLinkLocalUnicast() {
 			continue
 		}
 		key := ip4.String()
@@ -56,6 +66,49 @@ func collectLocalIPs() []net.IP {
 	return ips
 }
 
+func activeLANIPStrings() []string {
+	var out []string
+	for _, ip := range collectLocalIPs() {
+		if !ip.IsLoopback() {
+			out = append(out, ip.String())
+		}
+	}
+	return out
+}
+
+func parseLeafCert(srvCertPEM []byte) *x509.Certificate {
+	block, _ := pem.Decode(srvCertPEM)
+	if block == nil {
+		return nil
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return nil
+	}
+	return cert
+}
+
+func mergeUniqueIPs(lists ...[]net.IP) ([]net.IP, map[string]net.IP) {
+	seen := make(map[string]net.IP)
+	var out []net.IP
+	for _, list := range lists {
+		for _, ip := range list {
+			if ip == nil {
+				continue
+			}
+			if v4 := ip.To4(); v4 != nil {
+				ip = v4
+			}
+			k := ip.String()
+			if _, ok := seen[k]; !ok {
+				seen[k] = ip
+				out = append(out, ip)
+			}
+		}
+	}
+	return out, seen
+}
+
 func ensureLocalTLS(certDir string, extraIPs ...string) (*LocalTLSBundle, error) {
 	if err := os.MkdirAll(certDir, 0700); err != nil {
 		return nil, err
@@ -65,21 +118,58 @@ func ensureLocalTLS(certDir string, extraIPs ...string) (*LocalTLSBundle, error)
 	srvCertPath := filepath.Join(certDir, "server.crt")
 	srvKeyPath := filepath.Join(certDir, "server.key")
 
-	// Reuse existing valid cert bundle if all files exist
-	if caPEM, err1 := os.ReadFile(caCertPath); err1 == nil {
-		if _, err2 := os.Stat(srvCertPath); err2 == nil {
-			if _, err3 := os.Stat(srvKeyPath); err3 == nil {
-				return &LocalTLSBundle{
-					CACertPath:     caCertPath,
-					ServerCertPath: srvCertPath,
-					ServerKeyPath:  srvKeyPath,
-					CACertPEM:      caPEM,
-				}, nil
+	var extraParsed []net.IP
+	for _, raw := range extraIPs {
+		for _, part := range strings.Split(raw, ",") {
+			if ip := net.ParseIP(strings.TrimSpace(part)); ip != nil {
+				extraParsed = append(extraParsed, ip)
+			}
+		}
+	}
+	requiredIPs, _ := mergeUniqueIPs(collectLocalIPs(), extraParsed)
+
+	// Load existing leaf cert IPs so previously valid IPs (e.g. Wi-Fi IP while on Ethernet) stay valid!
+	var previousCertIPs []net.IP
+	var existingLeaf *x509.Certificate
+	if srvPEM, err := os.ReadFile(srvCertPath); err == nil {
+		if leaf := parseLeafCert(srvPEM); leaf != nil {
+			existingLeaf = leaf
+			previousCertIPs = leaf.IPAddresses
+		}
+	}
+	allIPs, allIPMap := mergeUniqueIPs(requiredIPs, previousCertIPs)
+
+	// Reuse existing server cert ONLY if it still has >30 days AND covers every required IP
+	if caPEM, err1 := os.ReadFile(caCertPath); err1 == nil && existingLeaf != nil {
+		if time.Until(existingLeaf.NotAfter) > 30*24*time.Hour {
+			have := make(map[string]bool, len(existingLeaf.IPAddresses))
+			for _, ip := range existingLeaf.IPAddresses {
+				have[ip.String()] = true
+			}
+			allCovered := true
+			for _, reqIP := range requiredIPs {
+				if !have[reqIP.String()] {
+					allCovered = false
+					break
+				}
+			}
+			if allCovered {
+				if pair, errPair := tls.LoadX509KeyPair(srvCertPath, srvKeyPath); errPair == nil {
+					return &LocalTLSBundle{
+						CertDir:        certDir,
+						CACertPath:     caCertPath,
+						ServerCertPath: srvCertPath,
+						ServerKeyPath:  srvKeyPath,
+						CACertPEM:      caPEM,
+						tlsCert:        pair,
+						knownIP:        allIPMap,
+					}, nil
+				}
 			}
 		}
 	}
 
-	// 1. Reuse existing Local Root CA if present, otherwise generate a new one
+	// 1. Reuse existing Local Root CA if present (so iOS devices NEVER have to reinstall CA!)
 	var caKey *ecdsa.PrivateKey
 	var caTmpl *x509.Certificate
 	var caPEM []byte
@@ -145,7 +235,7 @@ func ensureLocalTLS(certDir string, extraIPs ...string) (*LocalTLSBundle, error)
 		}
 	}
 
-	// 2. Generate Server Cert signed by Local CA (valid 800 days max for iOS 15)
+	// 2. Issue Server Cert signed by Local CA covering all current + historical LAN IPs
 	srvKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, fmt.Errorf("generate server key: %w", err)
@@ -163,19 +253,23 @@ func ensureLocalTLS(certDir string, extraIPs ...string) (*LocalTLSBundle, error)
 		aki = caAKI[:]
 	}
 
-	ips := collectLocalIPs()
-	for _, raw := range extraIPs {
-		if ip := net.ParseIP(raw); ip != nil {
-			ips = append(ips, ip)
-		}
+	dnsNames := []string{"localhost", "game-jota.local"}
+	if hn, err := os.Hostname(); err == nil && strings.TrimSpace(hn) != "" {
+		cleanHN := strings.ToLower(strings.TrimSpace(hn))
+		dnsNames = append(dnsNames, cleanHN, cleanHN+".local")
 	}
+
 	commonName := "game-jota.local"
-	for _, ip := range ips {
-		if v4 := ip.To4(); v4 != nil && !v4.IsLoopback() {
-			commonName = v4.String()
-			break
+	var ipStrings []string
+	for _, ip := range allIPs {
+		ipStrings = append(ipStrings, ip.String())
+		if commonName == "game-jota.local" {
+			if v4 := ip.To4(); v4 != nil && !v4.IsLoopback() {
+				commonName = v4.String()
+			}
 		}
 	}
+
 	srvTmpl := &x509.Certificate{
 		SerialNumber: srvSerial,
 		Subject: pkix.Name{
@@ -189,15 +283,19 @@ func ensureLocalTLS(certDir string, extraIPs ...string) (*LocalTLSBundle, error)
 		BasicConstraintsValid: true,
 		SubjectKeyId:          srvSKI[:],
 		AuthorityKeyId:        aki,
-		DNSNames:              []string{"localhost", "game-jota.local"},
-		IPAddresses:           ips,
+		DNSNames:              dnsNames,
+		IPAddresses:           allIPs,
 	}
 	srvDER, err := x509.CreateCertificate(rand.Reader, srvTmpl, caTmpl, &srvKey.PublicKey, caKey)
 	if err != nil {
 		return nil, fmt.Errorf("create server cert: %w", err)
 	}
 	// Write fullchain (leaf + CA) so iOS webbookmarksd validates the chain cleanly
-	srvPEM := append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srvDER}), caPEM...)
+	var fullBuf bytes.Buffer
+	fullBuf.Write(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srvDER}))
+	fullBuf.Write(caPEM)
+	srvPEM := fullBuf.Bytes()
+
 	srvKeyDER, err := x509.MarshalECPrivateKey(srvKey)
 	if err != nil {
 		return nil, err
@@ -210,10 +308,57 @@ func ensureLocalTLS(certDir string, extraIPs ...string) (*LocalTLSBundle, error)
 	if err := os.WriteFile(srvKeyPath, srvKeyPEM, 0600); err != nil {
 		return nil, err
 	}
+	pair, err := tls.X509KeyPair(srvPEM, srvKeyPEM)
+	if err != nil {
+		return nil, err
+	}
+	log.Printf("[TLS] Issued server certificate covering IPs=%v DNS=%v", ipStrings, dnsNames)
+
 	return &LocalTLSBundle{
+		CertDir:        certDir,
 		CACertPath:     caCertPath,
 		ServerCertPath: srvCertPath,
 		ServerKeyPath:  srvKeyPath,
 		CACertPEM:      caPEM,
+		tlsCert:        pair,
+		knownIP:        allIPMap,
 	}, nil
+}
+
+// GetCertificate dynamically expands server.crt on the fly if the PC switches IP
+// (e.g. moving between Wi-Fi Jotinha and Ethernet Jotinha-EXT without restarting).
+func (b *LocalTLSBundle) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+	var localIP string
+	if hello != nil && hello.Conn != nil && hello.Conn.LocalAddr() != nil {
+		host, _, err := net.SplitHostPort(hello.Conn.LocalAddr().String())
+		if err == nil {
+			if parsed := net.ParseIP(host); parsed != nil {
+				if v4 := parsed.To4(); v4 != nil && !v4.IsLoopback() {
+					localIP = v4.String()
+				}
+			}
+		}
+	}
+	if localIP == "" && hello != nil && hello.ServerName != "" {
+		if parsed := net.ParseIP(hello.ServerName); parsed != nil {
+			if v4 := parsed.To4(); v4 != nil {
+				localIP = v4.String()
+			}
+		}
+	}
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	if localIP != "" {
+		if _, ok := b.knownIP[localIP]; !ok {
+			log.Printf("[TLS] Detected new connection on LAN IP %s — auto-refreshing server certificate", localIP)
+			if refreshed, err := ensureLocalTLS(b.CertDir, localIP); err == nil {
+				b.tlsCert = refreshed.tlsCert
+				b.knownIP = refreshed.knownIP
+			}
+		}
+	}
+	cert := b.tlsCert
+	return &cert, nil
 }

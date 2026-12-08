@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"crypto/rand"
 	"crypto/sha1"
+	"crypto/tls"
 	"embed"
 	"encoding/base64"
 	"encoding/binary"
@@ -69,6 +70,8 @@ type ControllerServer struct {
 	staticHandler   http.Handler
 	indexHTML       []byte
 	voice           *VoiceAssistant
+	presets         *RobloxPresetStore
+	logger          *RingFileLogger
 	caCertPEM       []byte
 
 	mu             sync.Mutex
@@ -101,6 +104,7 @@ func NewControllerServer(injector InputInjector, token string, robloxRightDrag b
 		startedAt:       time.Now(),
 		staticHandler:   http.FileServer(http.FS(sub)),
 		indexHTML:       indexHTML,
+		presets:         NewRobloxPresetStore("", nil),
 		wsClients:       make(map[*wsClient]struct{}),
 	}
 	s.voice = NewVoiceAssistant(VoiceConfig{VoiceName: defaultEdgeVoice, HTTPSPort: 8788}, s)
@@ -139,6 +143,14 @@ func (s *ControllerServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Disposition", `attachment; filename="game-jota-ca.crt"`)
 		_, _ = w.Write(s.caCertPEM)
 		return
+	case "/api/logs":
+		if !s.authorizeRequest(r) {
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte(formatLogTail(s.logger, 120)))
+		return
 	case "/api/voice", "/api/voice/text", "/api/voice/status":
 		s.handleVoiceAPI(w, r)
 		return
@@ -158,6 +170,7 @@ func (s *ControllerServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"state":   "RUNNING",
 			"mode":    "windows_direct",
 			"clients": clients,
+			"ips":     activeLANIPStrings(),
 		})
 		return
 	case "/", "/index.html", "/controller":
@@ -265,6 +278,16 @@ func (s *ControllerServer) handlePayload(payload map[string]any) map[string]any 
 			"visible": false,
 			"word":    "",
 		})
+	case "set_button_preset":
+		if s.presets != nil {
+			presetID, _ := payload["preset_id"].(string)
+			if presetID == "cycle" || presetID == "" {
+				s.presets.CyclePreset()
+				s.BroadcastJSON(s.presets.ActivePayload())
+			} else if _, ok := s.presets.SelectPreset(presetID); ok {
+				s.BroadcastJSON(s.presets.ActivePayload())
+			}
+		}
 	}
 	return nil
 }
@@ -417,14 +440,28 @@ func (s *ControllerServer) handleWS(w http.ResponseWriter, r *http.Request) {
 		defer ticker.Stop()
 		var previous AppContext
 		first := true
+		placeTick := 0
 		for {
 			ctx := s.injector.Foreground()
 			if first || ctx != previous {
+				wasFirst := first
 				first = false
 				previous = ctx
 				if err := client.sendJSON(ctx); err != nil {
 					conn.Close()
 					return
+				}
+				if wasFirst && s.presets != nil {
+					if err := client.sendJSON(s.presets.ActivePayload()); err != nil {
+						conn.Close()
+						return
+					}
+				}
+			}
+			placeTick++
+			if s.presets != nil && ctx.App == "roblox" && placeTick%6 == 0 {
+				if _, _, changed := s.presets.SyncDetectedPlace(); changed {
+					s.BroadcastJSON(s.presets.ActivePayload())
 				}
 			}
 			select {
@@ -518,6 +555,7 @@ func (s *ControllerServer) handleVoiceAPI(w http.ResponseWriter, r *http.Request
 		}
 		res, err := s.voice.ProcessText(body.Text, speak)
 		if err != nil {
+			log.Printf("[VOICE][API] /api/voice/text error: %v", err)
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
@@ -548,6 +586,7 @@ func (s *ControllerServer) handleVoiceAPI(w http.ResponseWriter, r *http.Request
 		standby := r.URL.Query().Get("standby") == "1"
 		res, err := s.voice.ProcessAudioWithMode(audio, filename, speak, standby)
 		if err != nil {
+			log.Printf("[VOICE][API] /api/voice error (bytes=%d standby=%v): %v", len(audio), standby, err)
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
@@ -559,6 +598,9 @@ func (s *ControllerServer) handleVoiceAPI(w http.ResponseWriter, r *http.Request
 func main() {
 	exePath, _ := os.Executable()
 	exeDir := filepath.Dir(exePath)
+
+	appLogger := initAppLogger(filepath.Join(exeDir, "game-jota.log"))
+	defer appLogger.Close()
 
 	host := flag.String("host", "0.0.0.0", "Listen host")
 	port := flag.Int("port", 8787, "HTTP listen port")
@@ -604,6 +646,10 @@ func main() {
 	defer injector.ReleaseAll()
 
 	srv := NewControllerServer(injector, *token, *robloxRightDrag)
+	srv.logger = appLogger
+	if cfgRoot, err := os.UserConfigDir(); err == nil {
+		srv.presets = NewRobloxPresetStore(filepath.Join(cfgRoot, "game-jota", "roblox-presets.json"), nil)
+	}
 	voiceCfg := loadVoiceConfig(*voiceEnv, *httpsPort)
 	srv.voice = NewVoiceAssistant(voiceCfg, srv)
 
@@ -618,9 +664,16 @@ func main() {
 		} else {
 			srv.caCertPEM = bundle.CACertPEM
 			httpsAddr := fmt.Sprintf("%s:%d", *host, *httpsPort)
+			httpsServer := &http.Server{
+				Addr:    httpsAddr,
+				Handler: srv,
+				TLSConfig: &tls.Config{
+					GetCertificate: bundle.GetCertificate,
+				},
+			}
 			go func() {
-				log.Printf("GAME-JOTA HTTPS listening on https://%s/ (CA at /ca.crt)", httpsAddr)
-				if err := http.ListenAndServeTLS(httpsAddr, bundle.ServerCertPath, bundle.ServerKeyPath, srv); err != nil {
+				log.Printf("GAME-JOTA HTTPS listening on https://%s/ (CA at /ca.crt, active_ips=%v)", httpsAddr, activeLANIPStrings())
+				if err := httpsServer.ListenAndServeTLS("", ""); err != nil {
 					log.Printf("HTTPS server error: %v", err)
 				}
 			}()
