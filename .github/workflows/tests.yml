@@ -37,3 +37,17 @@ jobs:
           node-version: "24"
       - name: PWA controller tests
         run: node --test win-controller/tests/console.test.mjs
+
+  launcher:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+      - name: Launcher tests and race checks
+        working-directory: vast-launcher
+        run: go test -race ./...
+      - name: Windows GUI build
+        working-directory: vast-launcher
+        run: GOOS=windows GOARCH=amd64 go build -ldflags="-s -w -H=windowsgui" -o GAME-JOTA.exe .

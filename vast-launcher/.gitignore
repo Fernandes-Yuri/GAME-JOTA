@@ -1,0 +1,6 @@
+
+# Windows launcher artifacts
+*.exe
+edge-profile/
+launcher-session
+selkies_password

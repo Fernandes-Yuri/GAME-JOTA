@@ -1,0 +1,349 @@
+package main
+
+import (
+	"crypto/rand"
+	"crypto/tls"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+const address = "127.0.0.1:17849"
+
+type state struct {
+	Phase    string
+	Message  string
+	Balance  float64
+	GPU      string
+	Cost     float64
+	Started  time.Time
+	Deadline time.Time
+}
+type app struct {
+	mu        sync.Mutex
+	operation sync.Mutex
+	client    *VastClient
+	state     state
+	beat      time.Time
+	proxy     *httputil.ReverseProxy
+	cancelled bool
+	token     string
+}
+
+func (a *app) set(p, m string) { a.mu.Lock(); a.state.Phase = p; a.state.Message = m; a.mu.Unlock() }
+func (a *app) list() ([]Instance, error) {
+	all, e := a.client.ListInstances()
+	var own []Instance
+	for _, i := range all {
+		if strings.HasPrefix(i.Label, labelPrefix) {
+			own = append(own, i)
+		}
+	}
+	return own, e
+}
+func (a *app) destroy(message string) {
+	a.mu.Lock()
+	a.proxy = nil
+	a.mu.Unlock()
+	a.set("closing", "Encerrando e confirmando destruição…")
+	for {
+		list, e := a.list()
+		if e == nil && len(list) == 0 {
+			a.mu.Lock()
+			a.state.Cost = 0
+			a.state.Deadline = time.Time{}
+			a.mu.Unlock()
+			a.set("ended", message+" • GPU destruída: $0.00/h")
+			return
+		}
+		if e == nil {
+			for _, i := range list {
+				_ = a.client.DestroyInstance(i.ID)
+			}
+		}
+		a.set("closing", "Destruição pendente. Tentando novamente automaticamente…")
+		time.Sleep(5 * time.Second)
+	}
+}
+func deadline(i Instance) time.Time {
+	var epoch int64
+	if _, e := fmt.Sscanf(strings.TrimPrefix(i.Label, labelPrefix+"-until-"), "%d", &epoch); e == nil && epoch > 0 {
+		return time.Unix(epoch, 0)
+	}
+	return time.Now().Add(6 * time.Hour)
+}
+func (a *app) initialize() {
+	a.operation.Lock()
+	defer a.operation.Unlock()
+	u, e := a.client.GetUser()
+	if e == nil {
+		a.mu.Lock()
+		a.state.Balance = u.Credit
+		a.mu.Unlock()
+	}
+	list, e := a.list()
+	if e != nil {
+		a.set("error", "Não foi possível verificar sessões existentes. Nenhuma GPU nova foi criada.")
+		return
+	}
+	if len(list) > 0 {
+		i := list[0]
+		a.mu.Lock()
+		a.state.GPU = i.GPUName
+		a.state.Cost = i.DphTotal
+		a.state.Deadline = deadline(i)
+		a.mu.Unlock()
+		a.set("existing", "Sua sessão está disponível")
+		return
+	}
+	a.set("search", "Buscando GPU no Brasil…")
+	if selkiesPassword() == "" {
+		a.set("error", "Senha do Selkies não configurada no PC.")
+		return
+	}
+	offers, e := a.client.SearchOffers(160, 0.25)
+	if e != nil || len(offers) == 0 {
+		a.set("error", "Nenhuma GPU BR disponível até US$ 0,25/h. Reabra para tentar novamente.")
+		return
+	}
+	a.mu.Lock()
+	cancelled := a.cancelled
+	a.mu.Unlock()
+	if cancelled {
+		a.destroy("Sessão cancelada")
+		return
+	}
+	o := offers[0]
+	a.mu.Lock()
+	a.state.GPU = o.GPUName
+	a.state.Cost = o.DphTotal
+	a.state.Deadline = time.Now().Add(6 * time.Hour)
+	end := a.state.Deadline
+	a.mu.Unlock()
+	a.set("creating", "Criando instância…")
+	_, e = a.client.CreateInstance(o.ID, 160, defaultImage, fmt.Sprintf("%s-until-%d", labelPrefix, end.Unix()))
+	if e != nil {
+		time.Sleep(10 * time.Second)
+		a.destroy("Falha na criação")
+		return
+	}
+	a.connect()
+}
+func (a *app) connect() {
+	a.set("loading", "Baixando imagem / iniciando…")
+	end := time.Now().Add(12 * time.Minute)
+	for time.Now().Before(end) {
+		a.mu.Lock()
+		closed := a.cancelled || time.Since(a.beat) > 45*time.Second
+		expired := time.Now().After(a.state.Deadline)
+		a.mu.Unlock()
+		if closed || expired {
+			a.destroy("Sessão encerrada")
+			return
+		}
+		list, e := a.list()
+		if e == nil {
+			for _, i := range list {
+				pm := i.Ports["8080/tcp"]
+				if i.ActualStatus != "running" || len(pm) == 0 || net.ParseIP(i.PublicIPAddr) == nil {
+					continue
+				}
+				target, e := url.Parse("https://" + net.JoinHostPort(i.PublicIPAddr, pm[0].HostPort))
+				if e != nil {
+					continue
+				}
+				a.set("connecting", "Conectando ao Selkies…")
+				// Self-signed TLS is accepted only for the selected Selkies endpoint, never the Vast API.
+				tr := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, ResponseHeaderTimeout: 15 * time.Second}
+				check := &http.Client{Transport: tr, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+				req, _ := http.NewRequest("GET", target.String(), nil)
+				req.SetBasicAuth("ubuntu", selkiesPassword())
+				resp, err := check.Do(req)
+				if err != nil {
+					tr.CloseIdleConnections()
+					continue
+				}
+				resp.Body.Close()
+				if resp.StatusCode != 200 {
+					tr.CloseIdleConnections()
+					continue
+				}
+				p := httputil.NewSingleHostReverseProxy(target)
+				original := p.Director
+				p.Director = func(r *http.Request) {
+					original(r)
+					r.Host = target.Host
+					r.Header.Del("Cookie")
+					r.SetBasicAuth("ubuntu", selkiesPassword())
+					if r.Header.Get("Origin") != "" {
+						r.Header.Set("Origin", target.String())
+					}
+				}
+				p.Transport = tr
+				p.ErrorHandler = func(w http.ResponseWriter, r *http.Request, e error) { http.Error(w, "Stream indisponível", 502) }
+				a.mu.Lock()
+				a.proxy = p
+				a.mu.Unlock()
+				a.set("playing", "Boa partida!")
+				return
+			}
+		}
+		time.Sleep(4 * time.Second)
+	}
+	a.destroy("Tempo esgotado ao iniciar o Selkies")
+}
+func (a *app) handler(w http.ResponseWriter, r *http.Request) {
+	if r.Host != address {
+		http.Error(w, "Host inválido", 403)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.Path == "/ui/" {
+		if r.URL.Query().Get("key") != a.token {
+			http.Error(w, "Acesso negado", 403)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{Name: "jota", Value: a.token, HttpOnly: true, SameSite: http.SameSiteStrictMode, Path: "/"})
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, ui)
+		return
+	}
+	cookie, e := r.Cookie("jota")
+	if e != nil || cookie.Value != a.token {
+		http.Error(w, "Acesso negado", 403)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/ui/") {
+		if r.Method != "POST" || r.Header.Get("Origin") != "http://"+address {
+			http.Error(w, "Método inválido", 403)
+			return
+		}
+		switch r.URL.Path {
+		case "/ui/state":
+			a.mu.Lock()
+			a.beat = time.Now()
+			s := a.state
+			a.mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(s)
+		case "/ui/continue":
+			go func() {
+				a.operation.Lock()
+				defer a.operation.Unlock()
+				a.mu.Lock()
+				phase := a.state.Phase
+				a.mu.Unlock()
+				if phase == "existing" {
+					a.connect()
+				}
+			}()
+			w.WriteHeader(202)
+		case "/ui/stop":
+			a.mu.Lock()
+			a.cancelled = true
+			a.mu.Unlock()
+			go func() { a.operation.Lock(); defer a.operation.Unlock(); a.destroy("Sessão encerrada") }()
+			w.WriteHeader(202)
+		default:
+			http.NotFound(w, r)
+		}
+		return
+	}
+	a.mu.Lock()
+	p := a.proxy
+	a.mu.Unlock()
+	if p == nil {
+		http.Error(w, "Stream não conectado", 503)
+		return
+	}
+	p.ServeHTTP(w, r)
+}
+func main() {
+	exe, _ := os.Executable()
+	dir := filepath.Dir(exe)
+	if len(os.Args) > 1 && os.Args[1] == "guardian" {
+		guardian()
+		return
+	}
+	ln, e := net.Listen("tcp", address)
+	if e != nil {
+		if b, err := os.ReadFile(filepath.Join(dir, "launcher-session")); err == nil {
+			_ = openApp(string(b), dir)
+		}
+		return
+	}
+	defer ln.Close()
+	key, keyErr := loadAPIKey()
+	b := make([]byte, 32)
+	if _, e = rand.Read(b); e != nil {
+		return
+	}
+	a := &app{client: &VastClient{APIKey: key, HTTP: &http.Client{Timeout: 20 * time.Second}}, token: hex.EncodeToString(b), beat: time.Now(), state: state{Phase: "loading", Message: "Consultando saldo e sessões…", Started: time.Now()}}
+	sessionURL := "http://" + address + "/ui/?key=" + a.token
+	if e = os.WriteFile(filepath.Join(dir, "launcher-session"), []byte(sessionURL), 0600); e != nil {
+		return
+	}
+	defer os.Remove(filepath.Join(dir, "launcher-session"))
+	go http.Serve(ln, http.HandlerFunc(a.handler))
+	if e = openApp("http://"+address+"/ui/?key="+a.token, dir); e != nil {
+		return
+	}
+	if keyErr != nil {
+		a.set("error", "Chave Vast.ai não encontrada em C:\\game-jota\\vast_api_key")
+	} else {
+		go a.initialize()
+	}
+	for {
+		time.Sleep(5 * time.Second)
+		a.mu.Lock()
+		stale := time.Since(a.beat) > 45*time.Second
+		expired := !a.state.Deadline.IsZero() && time.Now().After(a.state.Deadline)
+		a.mu.Unlock()
+		if stale || expired {
+			a.operation.Lock()
+			if key != "" {
+				a.destroy("Sessão encerrada automaticamente")
+			}
+			a.operation.Unlock()
+			if stale {
+				return
+			}
+		}
+	}
+}
+
+// A separate Windows scheduled task recovers after launcher crashes or reboot.
+func guardian() {
+	lock, e := net.Listen("tcp", address)
+	if e != nil {
+		return
+	}
+	defer lock.Close()
+	key, e := loadAPIKey()
+	if e != nil {
+		return
+	}
+	a := &app{client: &VastClient{APIKey: key, HTTP: &http.Client{Timeout: 20 * time.Second}}}
+	list, e := a.list()
+	if e != nil {
+		return
+	}
+	for _, i := range list {
+		_ = a.client.DestroyInstance(i.ID)
+	}
+}
+
+func selkiesPassword() string {
+	exe, _ := os.Executable()
+	b, _ := os.ReadFile(filepath.Join(filepath.Dir(exe), "selkies_password"))
+	return strings.TrimSpace(string(b))
+}

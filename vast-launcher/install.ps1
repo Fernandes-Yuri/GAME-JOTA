@@ -1,0 +1,28 @@
+# Run elevated on the TV after copying GAME-JOTA.exe into the application directory.
+[CmdletBinding()]
+param([string]$AppDirectory='C:\game-jota', [string]$InteractiveUser='Crist')
+$ErrorActionPreference='Stop'
+$exe=Join-Path $AppDirectory 'GAME-JOTA.exe'
+if (!(Test-Path $exe)) { throw 'GAME-JOTA.exe not found' }
+if (!(Test-Path (Join-Path $AppDirectory 'vast_api_key'))) { throw 'Vast key not installed' }
+if (!(Test-Path (Join-Path $AppDirectory 'selkies_password'))) { throw 'Selkies password file not installed' }
+Stop-Process -Name vast-launcher -Force -ErrorAction SilentlyContinue
+$desktop=Join-Path "C:\Users\$InteractiveUser" 'Desktop'
+$shell=New-Object -ComObject WScript.Shell
+$link=$shell.CreateShortcut((Join-Path $desktop 'GAME JOTA.lnk'))
+$link.TargetPath=$exe
+$link.WorkingDirectory=$AppDirectory
+$link.IconLocation=(Join-Path $AppDirectory 'cloud-gaming.ico')+',0'
+$link.Description='GAME JOTA - Console na nuvem'
+$link.Save()
+Remove-Item (Join-Path $desktop 'Jogar na Nuvem.lnk') -Force -ErrorAction SilentlyContinue
+$action=New-ScheduledTaskAction -Execute $exe -Argument 'guardian' -WorkingDirectory $AppDirectory
+$triggers=@((New-ScheduledTaskTrigger -AtStartup),(New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)))
+$settings=New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 1)
+Register-ScheduledTask -TaskName 'GAME JOTA Guardian' -Action $action -Trigger $triggers -Settings $settings -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
+# This on-demand task lets SSH start the GUI in the actual TV user session.
+$uiAction=New-ScheduledTaskAction -Execute $exe -WorkingDirectory $AppDirectory
+$principal=New-ScheduledTaskPrincipal -UserId $InteractiveUser -LogonType Interactive -RunLevel Limited
+$uiSettings=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
+Register-ScheduledTask -TaskName 'GAME JOTA Console' -Action $uiAction -Principal $principal -Settings $uiSettings -Force | Out-Null
+Write-Output 'GAME JOTA installed; shortcut and guardian ready.'

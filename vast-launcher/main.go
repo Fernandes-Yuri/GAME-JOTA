@@ -1,0 +1,232 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+const (
+	vastAPIBase   = "https://console.vast.ai/api/v0"
+	vastAPIBaseV1 = "https://console.vast.ai/api/v1"
+	defaultImage  = "ghcr.io/selkies-project/selkies/desktop:2.2.1-ubuntu26.04"
+	labelPrefix   = "game-jota-steam"
+)
+
+type UserInfo struct {
+	Email   string  `json:"email"`
+	Credit  float64 `json:"credit"`
+	Balance float64 `json:"balance"`
+}
+
+type Offer struct {
+	ID          int     `json:"id"`
+	GPUName     string  `json:"gpu_name"`
+	NumGPUs     int     `json:"num_gpus"`
+	GPURAM      float64 `json:"gpu_ram"`
+	DphTotal    float64 `json:"dph_total"`
+	InetDown    float64 `json:"inet_down"`
+	InetUp      float64 `json:"inet_up"`
+	Reliability float64 `json:"reliability2"`
+	Geolocation string  `json:"geolocation"`
+	DiskSpace   float64 `json:"disk_space"`
+}
+
+type Instance struct {
+	ID           int                      `json:"id"`
+	Label        string                   `json:"label"`
+	ActualStatus string                   `json:"actual_status"`
+	GPUName      string                   `json:"gpu_name"`
+	DphTotal     float64                  `json:"dph_total"`
+	PublicIPAddr string                   `json:"public_ipaddr"`
+	SSHHost      string                   `json:"ssh_host"`
+	SSHPort      int                      `json:"ssh_port"`
+	Ports        map[string][]PortMapping `json:"ports"`
+}
+
+type PortMapping struct {
+	HostIP   string `json:"HostIp"`
+	HostPort string `json:"HostPort"`
+}
+
+type VastClient struct {
+	APIKey string
+	HTTP   *http.Client
+}
+
+func loadAPIKey() (string, error) {
+	if env := strings.TrimSpace(os.Getenv("VAST_API_KEY")); env != "" {
+		return env, nil
+	}
+	candidates := []string{
+		`C:\game-jota\vast_api_key`,
+		filepath.Join(filepath.Dir(os.Args[0]), "vast_api_key"),
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		candidates = append(candidates, filepath.Join(home, ".config", "vastai", "vast_api_key"))
+	}
+	for _, p := range candidates {
+		data, err := os.ReadFile(p)
+		if err == nil {
+			key := strings.TrimSpace(string(data))
+			if key != "" {
+				return key, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("API key da Vast.ai não encontrada. Salve sua chave em C:\\game-jota\\vast_api_key")
+}
+
+func (c *VastClient) doURL(method, fullURL string, body any) ([]byte, int, error) {
+	var reader io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return nil, 0, err
+		}
+		reader = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, fullURL, reader)
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	return data, resp.StatusCode, err
+}
+
+func (c *VastClient) do(method, path string, body any) ([]byte, int, error) {
+	return c.doURL(method, vastAPIBase+path, body)
+}
+
+func (c *VastClient) GetUser() (*UserInfo, error) {
+	data, code, err := c.do("GET", "/users/current/", nil)
+	if err != nil {
+		return nil, err
+	}
+	if code >= 300 {
+		return nil, fmt.Errorf("Vast.ai retornou HTTP %d", code)
+	}
+	var u UserInfo
+	if err := json.Unmarshal(data, &u); err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
+func (c *VastClient) ListInstances() ([]Instance, error) {
+	data, code, err := c.doURL("GET", vastAPIBaseV1+"/instances/", nil)
+	if err != nil {
+		return nil, err
+	}
+	if code >= 300 {
+		return nil, fmt.Errorf("Vast.ai retornou HTTP %d", code)
+	}
+	var resp struct {
+		Instances []Instance `json:"instances"`
+	}
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Instances, nil
+}
+
+func (c *VastClient) SearchOffers(diskGB int, maxDph float64) ([]Offer, error) {
+	q := map[string]any{
+		"verified":          map[string]any{"eq": true},
+		"external":          map[string]any{"eq": false},
+		"rentable":          map[string]any{"eq": true},
+		"rented":            map[string]any{"eq": false},
+		"num_gpus":          map[string]any{"eq": 1},
+		"disk_space":        map[string]any{"gte": diskGB},
+		"inet_down":         map[string]any{"gte": 200},
+		"reliability2":      map[string]any{"gte": 0.95},
+		"dph_total":         map[string]any{"lte": maxDph},
+		"geolocation":       map[string]any{"in": []string{"BR"}},
+		"order":             [][]string{{"dph_total", "asc"}},
+		"type":              "on-demand",
+		"limit":             10,
+		"allocated_storage": diskGB,
+	}
+	qb, _ := json.Marshal(q)
+	path := "/bundles/?q=" + url.QueryEscape(string(qb))
+	data, code, err := c.do("GET", path, nil)
+	if err != nil {
+		return nil, err
+	}
+	if code >= 300 {
+		return nil, fmt.Errorf("Vast.ai retornou HTTP %d", code)
+	}
+	var resp struct {
+		Offers []Offer `json:"offers"`
+	}
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return nil, err
+	}
+	sort.Slice(resp.Offers, func(i, j int) bool {
+		return resp.Offers[i].DphTotal < resp.Offers[j].DphTotal
+	})
+	return resp.Offers, nil
+}
+
+func (c *VastClient) CreateInstance(offerID, diskGB int, image, label string) (int, error) {
+	payload := map[string]any{
+		"client_id": "me",
+		"image":     image,
+		"disk":      diskGB,
+		"label":     label,
+		"runtype":   "args",
+		"env": map[string]string{
+			"-p 8080:8080":          "1",
+			"PASSWD":                selkiesPassword(),
+			"SELKIES_ENABLE_RESIZE": "true",
+		},
+	}
+	path := fmt.Sprintf("/asks/%d/", offerID)
+	data, code, err := c.do("PUT", path, payload)
+	if err != nil {
+		return 0, err
+	}
+	if code >= 300 {
+		return 0, fmt.Errorf("Vast.ai retornou HTTP %d", code)
+	}
+	var resp struct {
+		Success     bool `json:"success"`
+		NewContract int  `json:"new_contract"`
+	}
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return 0, err
+	}
+	if !resp.Success || resp.NewContract == 0 {
+		return 0, fmt.Errorf("Vast.ai não confirmou a criação")
+	}
+	return resp.NewContract, nil
+}
+
+func (c *VastClient) DestroyInstance(id int) error {
+	path := fmt.Sprintf("/instances/%d/", id)
+	_, code, err := c.do("DELETE", path, nil)
+	if err != nil {
+		return err
+	}
+	if code >= 300 {
+		return fmt.Errorf("Vast.ai retornou HTTP %d", code)
+	}
+	return nil
+}
