@@ -137,25 +137,31 @@ func (a *app) initialize() {
 		a.set("error", "Nenhuma GPU BR disponível até US$ 0,25/h. Tente novamente em instantes.")
 		return
 	}
-	a.mu.Lock()
-	cancelled := a.cancelled
-	a.mu.Unlock()
-	if cancelled {
-		a.destroy("Sessão cancelada")
-		return
+	created := false
+	for idx, o := range offers {
+		a.mu.Lock()
+		cancelled := a.cancelled
+		a.mu.Unlock()
+		if cancelled {
+			a.destroy("Sessão cancelada")
+			return
+		}
+		a.mu.Lock()
+		a.state.GPU = o.GPUName
+		a.state.Cost = o.DphTotal
+		a.state.Deadline = time.Now().Add(6 * time.Hour)
+		end := a.state.Deadline
+		a.mu.Unlock()
+		a.set("creating", fmt.Sprintf("Criando instância (%d/%d: %s)…", idx+1, len(offers), o.GPUName))
+		_, e = a.client.CreateInstance(o.ID, 160, defaultImage, fmt.Sprintf("%s-until-%d", labelPrefix, end.Unix()))
+		if e == nil {
+			created = true
+			break
+		}
 	}
-	o := offers[0]
-	a.mu.Lock()
-	a.state.GPU = o.GPUName
-	a.state.Cost = o.DphTotal
-	a.state.Deadline = time.Now().Add(6 * time.Hour)
-	end := a.state.Deadline
-	a.mu.Unlock()
-	a.set("creating", "Criando instância…")
-	_, e = a.client.CreateInstance(o.ID, 160, defaultImage, fmt.Sprintf("%s-until-%d", labelPrefix, end.Unix()))
-	if e != nil {
-		time.Sleep(10 * time.Second)
-		a.destroy("Falha na criação")
+	if !created {
+		time.Sleep(5 * time.Second)
+		a.destroy("Nenhuma GPU aceitou a criação agora. Tente novamente.")
 		return
 	}
 	a.connect()

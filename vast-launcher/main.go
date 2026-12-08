@@ -203,6 +203,8 @@ func (c *VastClient) SearchOffers(diskGB int, maxDph float64) ([]Offer, error) {
 		{"US", "CA", "CL", "AR", "CO"},
 		nil,
 	}
+	var all []Offer
+	seen := map[int]bool{}
 	var lastErr error
 	for _, regions := range tiers {
 		offers, err := c.searchOffersInRegions(diskGB, maxDph, regions)
@@ -210,11 +212,20 @@ func (c *VastClient) SearchOffers(diskGB int, maxDph float64) ([]Offer, error) {
 			lastErr = err
 			continue
 		}
-		if len(offers) > 0 {
-			return offers, nil
+		for _, o := range offers {
+			if !seen[o.ID] {
+				seen[o.ID] = true
+				all = append(all, o)
+			}
+		}
+		if len(all) >= 8 {
+			break
 		}
 	}
-	return nil, lastErr
+	if len(all) == 0 {
+		return nil, lastErr
+	}
+	return all, nil
 }
 
 func (c *VastClient) CreateInstance(offerID, diskGB int, image, label string) (int, error) {
