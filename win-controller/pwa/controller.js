@@ -1776,61 +1776,35 @@
       audioZeroGain = audioCtx.createGain();
       audioZeroGain.gain.value = 0;
 
-      // Pool fixo de 4 buffers para pré-roll: evita alocar Float32Array 11x/s em silêncio (alivia GC/RAM no iPhone 6s)
-      var preRollPool = [
-        new Float32Array(4096),
-        new Float32Array(4096),
-        new Float32Array(4096),
-        new Float32Array(4096)
-      ];
-      var preRollCount = 0;
-      var preRollWriteIdx = 0;
-      var lastOrbScale = 1;
-
       audioProcessor.onaudioprocess = function (ev) {
         if (!voiceStreamActive || voicePaused) return;
         var input = ev.inputBuffer.getChannelData(0);
-        var len = input.length;
+        var copy = new Float32Array(input.length);
         var sumSq = 0;
-        for (var i = 0; i < len; i++) {
+        for (var i = 0; i < input.length; i++) {
           var v = input[i];
+          copy[i] = v;
           sumSq += v * v;
         }
-        var rms = Math.sqrt(sumSq / len);
+        var rms = Math.sqrt(sumSq / input.length);
         var now = Date.now();
 
         if (orbCore) {
           var scale = 1 + Math.min(0.45, rms * 8);
-          if (Math.abs(scale - lastOrbScale) >= 0.04 || (scale === 1 && lastOrbScale !== 1)) {
-            lastOrbScale = scale;
-            orbCore.style.transform = scale <= 1.01 ? "" : "scale(" + scale.toFixed(2) + ")";
-          }
+          orbCore.style.transform = "scale(" + scale.toFixed(2) + ")";
         }
 
         if (rms >= VAD_THRESHOLD) {
           if (!vadSpeaking) {
             vadSpeaking = true;
             vadSpeechStart = now;
-            vadChunks = [];
-            var startIdx = preRollCount < 4 ? 0 : preRollWriteIdx;
-            for (var p = 0; p < preRollCount; p++) {
-              var slot = preRollPool[(startIdx + p) % 4];
-              var cloned = new Float32Array(slot.length);
-              cloned.set(slot);
-              vadChunks.push(cloned);
-            }
-            preRollCount = 0;
-            preRollWriteIdx = 0;
+            vadChunks = vadPreRoll.slice();
             if (!voiceStandby) setOrbState("hearing");
           }
           vadLastVoice = now;
-          var activeCopy = new Float32Array(len);
-          activeCopy.set(input);
-          vadChunks.push(activeCopy);
+          vadChunks.push(copy);
         } else if (vadSpeaking) {
-          var tailCopy = new Float32Array(len);
-          tailCopy.set(input);
-          vadChunks.push(tailCopy);
+          vadChunks.push(copy);
           var silenceElapsed = now - vadLastVoice;
           var speechElapsed = now - vadSpeechStart;
           if (silenceElapsed >= VAD_SILENCE_MS || speechElapsed >= VAD_MAX_SPEECH_MS) {
@@ -1838,8 +1812,7 @@
             var durSpeech = vadLastVoice - vadSpeechStart;
             vadSpeaking = false;
             vadChunks = [];
-            preRollCount = 0;
-            preRollWriteIdx = 0;
+            vadPreRoll = [];
             if (durSpeech >= VAD_MIN_SPEECH_MS) {
               var wav = encodeWav16k(chunksToSend, audioCtx.sampleRate || 44100);
               sendVoiceWav(wav);
@@ -1848,14 +1821,8 @@
             }
           }
         } else {
-          var poolSlot = preRollPool[preRollWriteIdx];
-          if (!poolSlot || poolSlot.length !== len) {
-            poolSlot = new Float32Array(len);
-            preRollPool[preRollWriteIdx] = poolSlot;
-          }
-          poolSlot.set(input);
-          preRollWriteIdx = (preRollWriteIdx + 1) % 4;
-          if (preRollCount < 4) preRollCount += 1;
+          vadPreRoll.push(copy);
+          if (vadPreRoll.length > 4) vadPreRoll.shift();
         }
       };
 
