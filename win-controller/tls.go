@@ -360,5 +360,8 @@ func (b *LocalTLSBundle) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certif
 		}
 	}
 	cert := b.tlsCert
+	if hello != nil && hello.Conn != nil {
+		log.Printf("[TLS-DIAG] certificate_selected peer=%s", hello.Conn.RemoteAddr())
+	}
 	return &cert, nil
 }

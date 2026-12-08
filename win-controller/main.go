@@ -678,6 +678,10 @@ func main() {
 				Addr:    httpsAddr,
 				Handler: srv,
 				TLSConfig: &tls.Config{
+					GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+						log.Printf("[TLS-DIAG] client_hello peer=%s versions=%v alpn=%q", hello.Conn.RemoteAddr(), hello.SupportedVersions, hello.SupportedProtos)
+						return nil, nil
+					},
 					GetCertificate: bundle.GetCertificate,
 				},
 			}
