@@ -183,10 +183,16 @@ func (c *VastClient) SearchOffers(diskGB int, maxDph float64) ([]Offer, error) {
 	if err := json.Unmarshal(data, &resp); err != nil {
 		return nil, err
 	}
-	sort.Slice(resp.Offers, func(i, j int) bool {
-		return resp.Offers[i].DphTotal < resp.Offers[j].DphTotal
+	var filtered []Offer
+	for _, o := range resp.Offers {
+		if o.DphTotal > 0 && o.DphTotal <= maxDph {
+			filtered = append(filtered, o)
+		}
+	}
+	sort.Slice(filtered, func(i, j int) bool {
+		return filtered[i].DphTotal < filtered[j].DphTotal
 	})
-	return resp.Offers, nil
+	return filtered, nil
 }
 
 func (c *VastClient) CreateInstance(offerID, diskGB int, image, label string) (int, error) {

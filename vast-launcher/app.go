@@ -273,6 +273,22 @@ func (a *app) handler(w http.ResponseWriter, r *http.Request) {
 				}
 			}()
 			w.WriteHeader(202)
+		case "/ui/restart":
+			a.mu.Lock()
+			a.cancelled = true
+			a.mu.Unlock()
+			go func() {
+				a.operation.Lock()
+				a.destroy("Reiniciando sessão")
+				a.mu.Lock()
+				a.cancelled = false
+				a.state.Phase = "loading"
+				a.state.Started = time.Now()
+				a.mu.Unlock()
+				a.operation.Unlock()
+				a.initialize()
+			}()
+			w.WriteHeader(202)
 		case "/ui/stop":
 			a.mu.Lock()
 			a.cancelled = true
