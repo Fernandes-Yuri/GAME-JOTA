@@ -188,6 +188,7 @@
   var currentStreamUrl = null;
   var reconnectTimer = null;
   var failedAttempts = 0;
+  var wsOpenedAt = 0;
   var wsEverOpened = false;
   var isMouseMode = false;
   var isRotated = false;
@@ -594,12 +595,14 @@
     var proto = window.location.protocol === "https:" ? "wss://" : "ws://";
     var url = proto + window.location.host + "/ws/controller?token=" + encodeURIComponent(token);
     wsEverOpened = false;
+    wsOpenedAt = 0;
     lastReceived = Date.now();
     ws = new WebSocket(url);
 
     ws.onopen = function () {
       wsEverOpened = true;
-      failedAttempts = 0;
+      wsOpenedAt = Date.now();
+      lastReceived = wsOpenedAt;
       if (connDot) connDot.className = "dot online";
       if (connText) {
         connText.textContent = "OK";
@@ -661,18 +664,23 @@
     ws.onclose = function (ev) {
       if (connDot) connDot.className = "dot offline";
       releaseAllKeys(); resetStick();
+      if (wsOpenedAt && Date.now() - wsOpenedAt >= 30000) failedAttempts = 0;
       failedAttempts += 1;
       if (connText) {
         connText.textContent = "Off";
         connText.classList.remove("online-hide");
       }
       clearTimeout(reconnectTimer);
-      reconnectTimer = setTimeout(connectWS, Math.min(failedAttempts, 3) * 1000);
+      reconnectTimer = setTimeout(connectWS, Math.min(30000, 1000 * Math.pow(2, Math.min(failedAttempts - 1, 5))));
     };
   }
 
   setInterval(function () {
-    if (!document.hidden && ws && ws.readyState <= 1 && Date.now() - lastReceived > 8000) {connectWS();return;}
+    if (!document.hidden && !reconnectTimer && ws && ws.readyState <= 1 &&
+        Date.now() - lastReceived > (ws.readyState === 0 ? 30000 : 15000)) {
+      ws.close(); // onclose applies the same backoff as network failures.
+      return;
+    }
     if (ws && ws.readyState === 1) {
       send({ type: "ping", ts: Date.now() });
     }
