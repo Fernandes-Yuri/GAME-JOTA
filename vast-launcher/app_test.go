@@ -88,12 +88,8 @@ func TestCreatePayload(t *testing.T) {
 		if err := json.Unmarshal(data, &payload); err != nil {
 			t.Fatal(err)
 		}
-		if r.Method != "PUT" || r.URL.Path != "/api/v0/asks/99/" || payload["runtype"] != "args" || payload["onstart"] != "/bin/bash" {
+		if r.Method != "PUT" || r.URL.Path != "/api/v0/asks/99/" || payload["runtype"] != "ssh" || payload["onstart"] != selkiesBoot {
 			t.Fatal("wrong provisioning contract")
-		}
-		args := payload["args"].([]any)
-		if len(args) != 2 || args[1] != selkiesBoot {
-			t.Fatal("missing multiline env workaround")
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"success":true,"new_contract":123}`)), Header: make(http.Header)}, nil
 	})}}

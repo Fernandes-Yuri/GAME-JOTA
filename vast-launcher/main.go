@@ -234,11 +234,9 @@ func (c *VastClient) CreateInstance(offerID, diskGB int, image, label string) (i
 		"image":     image,
 		"disk":      diskGB,
 		"label":     label,
-		"runtype":   "args",
-		"onstart":   "/bin/bash",
-		"args":      []string{"-lc", selkiesBoot},
+		"runtype":   "ssh",
+		"onstart":   selkiesBoot,
 		"env": map[string]string{
-			"-p 22:22":              "1",
 			"-p 8080:8080":          "1",
 			"PASSWD":                selkiesPassword(),
 			"SELKIES_ENABLE_RESIZE": "true",
