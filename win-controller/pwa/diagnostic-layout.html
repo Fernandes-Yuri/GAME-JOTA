@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="GAME-JOTA" />
+  <link rel="manifest" href="/diagnostic.webmanifest" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" href="/static/icon-192.png" />
+  <title>Teste visual do controle</title>
+  <link rel="stylesheet" href="/static/style.css?v=21" />
+</head>
+<body>
+<div style="position:fixed;top:0;left:0;z-index:99999;background:#153d24;color:white;padding:8px;font:16px sans-serif">Teste visual: botões desativados. <a href="/diagnostic.html" style="color:white">Voltar</a></div>
+<div id="appRoot" class="app-root" data-profile="poki">
+  <!-- HUD COMPACTA EM 1 LINHA (COM MARGENS SEGURAS E MENU RÁPIDO ⋯) -->
+  <header class="hud">
+    <div class="hud-row hud-main">
+      <div class="hud-group hud-status-pill">
+        <span id="connDot" class="dot offline"></span>
+        <span id="connText" class="hud-status">Off</span>
+        <span id="rttText" class="pill">-- ms</span>
+      </div>
+
+      <div id="profileSelector" class="profile-selector">
+        <button id="profileCycleBtn" class="hud-btn profile-cycle hidden" type="button">Roblox ⇄</button>
+        <button class="profile-pill active" data-profile-id="wasd" type="button">Roblox</button>
+        <button class="profile-pill" data-profile-id="poki" type="button">Poki</button>
+        <button class="profile-pill" data-profile-id="console" type="button">Console</button>
+      </div>
+
+      <div class="hud-group hud-actions">
+        <button class="hud-btn hud-esc" data-key="Escape" type="button">ESC</button>
+        <button id="gamesBtn" class="hud-btn" type="button" aria-label="Jogos">🏠</button>
+        <button id="modeToggle" class="hud-btn active" type="button">🎮 Pad</button>
+        <button id="hudMoreBtn" class="hud-btn hud-more-btn" type="button" aria-label="Mais opções">⋯</button>
+      </div>
+    </div>
+
+    <div id="hudDrawer" class="hud-drawer hidden">
+      <button class="hud-drawer-item" data-command="fullscreen" type="button">⛶ Tela Cheia</button>
+      <button id="autoBtn" class="hud-drawer-item" type="button">🤖 Modo Auto</button>
+      <button id="rotateBtn" class="hud-drawer-item" type="button">↻ Girar Tela</button>
+    </div>
+  </header>
+
+  <!-- BLOQUEIO OBRIGATÓRIO DE ORIENTAÇÃO (RETRATO -> HORIZONTAL) -->
+  <div id="rotateGate" class="modal-backdrop rotate-gate hidden">
+    <div class="pair-card" style="text-align:center;">
+      <div class="rotate-icon">📱↻</div>
+      <div class="pair-title" style="margin-bottom:6px;">Gire o celular para jogar</div>
+      <p class="pair-hint">
+        O controle só é liberado na <b>horizontal (paisagem)</b> para dar espaço confortável ao analógico e aos botões.
+      </p>
+      <button id="forceRotateBtn" class="btn-primary-lg" type="button">↻ Forçar modo horizontal agora</button>
+    </div>
+  </div>
+
+  <!-- MODO GAMEPAD (POKI / 3D / RETRÔ) -->
+  <main id="gamepadView" class="pad-grid">
+    <section class="zone-left">
+      <div id="stickBase" class="stick-base">
+        <span class="stick-dir dir-n">▲</span>
+        <span class="stick-dir dir-s">▼</span>
+        <span class="stick-dir dir-w">◀</span>
+        <span class="stick-dir dir-e">▶</span>
+        <div class="stick-ring"></div>
+        <div id="stickKnob" class="stick-knob"></div>
+      </div>
+      <div id="stickHint" class="zone-hint">MOVER · W A S D</div>
+    </section>
+
+    <section class="zone-right">
+      <div class="camera-col">
+        <div class="camera-tools">
+          <button id="camModeBtn" class="cam-tool-btn cam-mode active" type="button">🎥 Câm</button>
+          <button id="quickKbdBtn" class="cam-tool-btn cam-kbd" type="button">⌨️</button>
+          <button class="cam-tool-btn" data-command="up" type="button">Zoom +</button>
+          <button class="cam-tool-btn" data-command="down" type="button">Zoom −</button>
+          <button id="gainBtn" class="cam-tool-btn cam-gain" type="button">1x</button>
+        </div>
+        <div id="cameraPad" class="camera-pad">
+          <span class="pad-feedback hidden"></span>
+          <span id="cameraHint" class="zone-hint">ARRASTE · CÂMERA · 2× CLIQUE</span>
+        </div>
+        <div id="extraKeysBar" class="extra-keys-bar">
+          <button id="extraKey0" class="extra-key-btn" data-key="f" type="button"><span class="btn-lbl">F</span><span class="btn-sub">F</span></button>
+          <button id="extraKey1" class="extra-key-btn" data-key="r" type="button"><span class="btn-lbl">R</span><span class="btn-sub">R</span></button>
+          <button id="extraKey2" class="extra-key-btn" data-key="1" type="button"><span class="btn-lbl">1</span><span class="btn-sub">ITEM</span></button>
+          <button id="extraKey3" class="extra-key-btn" data-key="2" type="button"><span class="btn-lbl">2</span><span class="btn-sub">ITEM</span></button>
+          <button id="presetCycleBtn" class="extra-preset-btn" type="button">⚡ Padrão</button>
+        </div>
+      </div>
+
+      <!-- Cluster em diamante (Poki / 3D) -->
+      <div id="diamondCluster" class="diamond-cluster">
+        <button id="actTop" class="act-btn act-menu pos-top" data-key="Escape" type="button"></button>
+        <button id="actLeft" class="act-btn act-poki-a pos-left" data-key="z" type="button"></button>
+        <button id="actRight" class="act-btn act-poki-b pos-right" data-key="x" type="button"></button>
+        <button id="actBottom" class="act-btn act-jump pos-bottom" data-key="space" type="button"></button>
+        <button id="actCenter" class="act-btn act-center" data-key="Return" type="button"></button>
+      </div>
+
+      <!-- Console completo: PlayStation + ombros + Start/Select -->
+      <div id="consoleCluster" class="console-cluster hidden">
+        <div class="console-shoulders">
+          <button id="consoleL1" class="console-shoulder" data-key="q" type="button"></button>
+          <button id="consoleR1" class="console-shoulder" data-key="e" type="button"></button>
+        </div>
+        <div class="console-faces">
+          <button id="consoleTriangle" class="act-btn console-triangle pos-top" data-key="s" type="button"></button>
+          <button id="consoleSquare" class="act-btn console-square pos-left" data-key="a" type="button"></button>
+          <button id="consoleCircle" class="act-btn console-circle pos-right" data-key="x" type="button"></button>
+          <button id="consoleCross" class="act-btn console-cross pos-bottom" data-key="z" type="button"></button>
+        </div>
+        <div class="console-meta">
+          <button id="consoleSelect" class="console-meta-btn" data-key="Shift_R" type="button"></button>
+          <button id="consoleStart" class="console-meta-btn" data-key="Return" type="button"></button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- MODO MOUSE & TECLADO (NAVEGAÇÃO WINDOWS) -->
+  <main id="mouseView" class="mouse-grid hidden">
+    <div id="touchPad" class="touch-pad">
+      <span class="pad-feedback hidden"></span>
+      <span class="zone-hint">NAVEGAÇÃO WINDOWS · ARRASTE = MOUSE · 2 TOQUES = CLIQUE ESQ · 2 DEDOS = CLIQUE DIR</span>
+    </div>
+    <div class="mouse-controls">
+      <div class="sofa-bar"><button data-key="VolDown">Vol −</button><button data-key="VolUp">Vol +</button><button data-key="VolMute">Mute</button><button data-command="alt_tab">Alt+Tab</button><button data-key="Win">Win</button><button data-command="fullscreen">⛶</button><button data-command="up">▲</button><button data-command="down">▼</button></div>
+      <button id="leftClick" class="m-btn" type="button">Clique Esq</button>
+      <button id="rightClick" class="m-btn" type="button">Clique Dir</button>
+      <button class="m-btn" data-key="Return" type="button">Enter</button>
+      <button class="m-btn" data-key="BackSpace" type="button">⌫</button>
+      <form id="textForm" class="text-form">
+        <input id="textInput" type="text" placeholder="Digitar com teclado do iPhone..." autocomplete="off" autocapitalize="off" />
+        <button class="m-btn send" type="submit">Enviar</button>
+      </form>
+    </div>
+  </main>
+<main id="gamesView" class="games-view hidden"><div id="appCards" class="app-cards"></div><div class="system-bar"><button data-system="close_app">Fechar Jogo</button><button data-system="shutdown">Desligar PC</button><button data-system="reboot">Reiniciar PC</button></div><p id="launchStatus" role="status"></p></main>
+  <div id="voiceToast" class="voice-toast hidden" role="status"></div>
+
+  <!-- Card transparente da palavra (dentro do appRoot: sempre horizontal) -->
+  <div id="spellingCard" class="spelling-card hidden" role="region" aria-label="Palavra para digitar">
+    <div class="spelling-head">
+      <span class="spelling-label">ÍRIS · ESCREVA ASSIM</span>
+      <button id="spellingCloseBtn" class="spelling-close" type="button" aria-label="Fechar palavra">✕ Fechar</button>
+    </div>
+    <div id="spellingWord" class="spelling-word"></div>
+  </div>
+
+  <!-- Teclado virtual horizontal estilo console (digitação em tempo real, letra por letra) -->
+  <section id="virtualKbd" class="virtual-kbd hidden" aria-label="Teclado horizontal">
+    <div class="vkbd-bar">
+      <span class="vkbd-title">⌨️ TECLADO AO VIVO (LETRA POR LETRA)</span>
+      <button id="vkbdCloseBtn" class="vkbd-close" type="button">✕ Fechar Teclado</button>
+    </div>
+    <div class="vkbd-row">
+      <button class="vk-key" data-vchar="1" type="button">1</button>
+      <button class="vk-key" data-vchar="2" type="button">2</button>
+      <button class="vk-key" data-vchar="3" type="button">3</button>
+      <button class="vk-key" data-vchar="4" type="button">4</button>
+      <button class="vk-key" data-vchar="5" type="button">5</button>
+      <button class="vk-key" data-vchar="6" type="button">6</button>
+      <button class="vk-key" data-vchar="7" type="button">7</button>
+      <button class="vk-key" data-vchar="8" type="button">8</button>
+      <button class="vk-key" data-vchar="9" type="button">9</button>
+      <button class="vk-key" data-vchar="0" type="button">0</button>
+    </div>
+    <div class="vkbd-row">
+      <button class="vk-key" data-vchar="q" type="button">Q</button>
+      <button class="vk-key" data-vchar="w" type="button">W</button>
+      <button class="vk-key" data-vchar="e" type="button">E</button>
+      <button class="vk-key" data-vchar="r" type="button">R</button>
+      <button class="vk-key" data-vchar="t" type="button">T</button>
+      <button class="vk-key" data-vchar="y" type="button">Y</button>
+      <button class="vk-key" data-vchar="u" type="button">U</button>
+      <button class="vk-key" data-vchar="i" type="button">I</button>
+      <button class="vk-key" data-vchar="o" type="button">O</button>
+      <button class="vk-key" data-vchar="p" type="button">P</button>
+    </div>
+    <div class="vkbd-row">
+      <button class="vk-key" data-vchar="a" type="button">A</button>
+      <button class="vk-key" data-vchar="s" type="button">S</button>
+      <button class="vk-key" data-vchar="d" type="button">D</button>
+      <button class="vk-key" data-vchar="f" type="button">F</button>
+      <button class="vk-key" data-vchar="g" type="button">G</button>
+      <button class="vk-key" data-vchar="h" type="button">H</button>
+      <button class="vk-key" data-vchar="j" type="button">J</button>
+      <button class="vk-key" data-vchar="k" type="button">K</button>
+      <button class="vk-key" data-vchar="l" type="button">L</button>
+      <button class="vk-key vk-del" data-vact="BackSpace" type="button">⌫</button>
+    </div>
+    <div class="vkbd-row">
+      <button class="vk-key" data-vchar="z" type="button">Z</button>
+      <button class="vk-key" data-vchar="x" type="button">X</button>
+      <button class="vk-key" data-vchar="c" type="button">C</button>
+      <button class="vk-key" data-vchar="v" type="button">V</button>
+      <button class="vk-key" data-vchar="b" type="button">B</button>
+      <button class="vk-key" data-vchar="n" type="button">N</button>
+      <button class="vk-key" data-vchar="m" type="button">M</button>
+      <button class="vk-key vk-space" data-vchar=" " type="button">ESPAÇO</button>
+      <button class="vk-key vk-enter" data-vact="Return" type="button">↵ ENTER</button>
+    </div>
+  </section>
+</div>
+<div id="voiceOrb" class="voice-orb" role="button" aria-label="Assistente Íris">
+  <div class="orb-ring"></div>
+  <div class="orb-core"></div>
+</div>
+
+</body>
+</html>
