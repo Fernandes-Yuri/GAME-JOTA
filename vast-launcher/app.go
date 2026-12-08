@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -214,7 +215,7 @@ func (a *app) handler(w http.ResponseWriter, r *http.Request) {
 		}
 		http.SetCookie(w, &http.Cookie{Name: "jota", Value: a.token, HttpOnly: true, SameSite: http.SameSiteStrictMode, Path: "/"})
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, ui)
+		io.WriteString(w, ui)
 		return
 	}
 	cookie, e := r.Cookie("jota")
