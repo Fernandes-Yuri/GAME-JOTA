@@ -678,6 +678,9 @@ func main() {
 				Addr:    httpsAddr,
 				Handler: srv,
 				TLSConfig: &tls.Config{
+					// Temporary compatibility trial for legacy iOS standalone launch.
+					MinVersion:     tls.VersionTLS12,
+					MaxVersion:     tls.VersionTLS12,
 					GetCertificate: bundle.GetCertificate,
 				},
 			}
