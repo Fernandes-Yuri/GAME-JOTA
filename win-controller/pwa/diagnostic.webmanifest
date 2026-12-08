@@ -1,0 +1,10 @@
+{
+  "name": "Teste HTTPS",
+  "short_name": "Teste HTTPS",
+  "start_url": "/diagnostic.html",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#153d24",
+  "theme_color": "#153d24",
+  "icons": [{"src":"/static/icon-192.png","sizes":"192x192","type":"image/png"}]
+}
