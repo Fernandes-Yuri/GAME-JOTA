@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -35,6 +36,30 @@ func TestGenerateSecMSGECAndLocalTLS(t *testing.T) {
 	}
 	if !bytes.Equal(bundle.CACertPEM, bundle2.CACertPEM) {
 		t.Fatalf("expected CA cert to be reused across restarts")
+	}
+
+	// Third call with a new Ethernet/repeater IP must keep the exact same CA while expanding server.crt to cover BOTH IPs
+	bundle3, err := ensureLocalTLS(dir, "192.0.2.20")
+	if err != nil {
+		t.Fatalf("ensureLocalTLS expansion failed: %v", err)
+	}
+	if !bytes.Equal(bundle.CACertPEM, bundle3.CACertPEM) {
+		t.Fatalf("expected CA cert to remain identical when adding repeater IP")
+	}
+	srvPEM, err := os.ReadFile(bundle3.ServerCertPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := parseLeafCert(srvPEM)
+	if leaf == nil {
+		t.Fatal("failed to parse expanded leaf cert")
+	}
+	seen := map[string]bool{}
+	for _, ip := range leaf.IPAddresses {
+		seen[ip.String()] = true
+	}
+	if !seen["192.0.2.10"] || !seen["192.0.2.20"] {
+		t.Fatalf("expected both Wi-Fi and repeater IPs in server.crt, got %v", leaf.IPAddresses)
 	}
 }
 

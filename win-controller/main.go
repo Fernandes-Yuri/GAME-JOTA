@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"crypto/rand"
 	"crypto/sha1"
+	"crypto/tls"
 	"embed"
 	"encoding/base64"
 	"encoding/binary"
@@ -169,6 +170,7 @@ func (s *ControllerServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"state":   "RUNNING",
 			"mode":    "windows_direct",
 			"clients": clients,
+			"ips":     activeLANIPStrings(),
 		})
 		return
 	case "/", "/index.html", "/controller":
@@ -662,9 +664,16 @@ func main() {
 		} else {
 			srv.caCertPEM = bundle.CACertPEM
 			httpsAddr := fmt.Sprintf("%s:%d", *host, *httpsPort)
+			httpsServer := &http.Server{
+				Addr:    httpsAddr,
+				Handler: srv,
+				TLSConfig: &tls.Config{
+					GetCertificate: bundle.GetCertificate,
+				},
+			}
 			go func() {
-				log.Printf("GAME-JOTA HTTPS listening on https://%s/ (CA at /ca.crt)", httpsAddr)
-				if err := http.ListenAndServeTLS(httpsAddr, bundle.ServerCertPath, bundle.ServerKeyPath, srv); err != nil {
+				log.Printf("GAME-JOTA HTTPS listening on https://%s/ (CA at /ca.crt, active_ips=%v)", httpsAddr, activeLANIPStrings())
+				if err := httpsServer.ListenAndServeTLS("", ""); err != nil {
 					log.Printf("HTTPS server error: %v", err)
 				}
 			}()
