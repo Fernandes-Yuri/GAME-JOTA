@@ -37,6 +37,7 @@ type app struct {
 	beat      time.Time
 	proxy     *httputil.ReverseProxy
 	cancelled bool
+	autoPS3   bool
 	prepared  map[int]bool
 	token     string
 }
@@ -143,22 +144,35 @@ func (a *app) initialize() {
 		a.state.GPU = i.GPUName
 		a.state.Cost = i.DphTotal
 		a.state.Deadline = deadline(i)
+		a.autoPS3 = true
 		a.mu.Unlock()
 		a.set("existing", "Sua sessão está disponível")
 		return
 	}
+	a.set("choose", "Escolha como deseja iniciar seu console")
+}
+func (a *app) startProvision(autoPS3 bool) {
+	a.operation.Lock()
+	defer a.operation.Unlock()
+	a.mu.Lock()
+	a.autoPS3 = autoPS3
+	a.cancelled = false
+	a.state.Started = time.Now()
+	a.mu.Unlock()
 	a.set("search", "Buscando GPU no Brasil…")
 	if selkiesPassword() == "" {
 		a.set("error", "Senha do Selkies não configurada no PC.")
 		return
 	}
-	if _, err := loadR2(); err != nil {
-		a.set("error", err.Error())
-		return
-	}
-	if _, _, err := sshIdentity(); err != nil {
-		a.set("error", "Não foi possível preparar acesso SSH")
-		return
+	if autoPS3 {
+		if _, err := loadR2(); err != nil {
+			a.set("error", err.Error())
+			return
+		}
+		if _, _, err := sshIdentity(); err != nil {
+			a.set("error", "Não foi possível preparar acesso SSH")
+			return
+		}
 	}
 	offers, e := a.client.SearchOffers(40, 0.25)
 	if e != nil || len(offers) == 0 {
@@ -223,7 +237,10 @@ func (a *app) connect() {
 		list, e := a.list()
 		if e == nil {
 			for _, i := range list {
-				if i.ActualStatus == "running" {
+				a.mu.Lock()
+				wantPS3 := a.autoPS3
+				a.mu.Unlock()
+				if wantPS3 && i.ActualStatus == "running" {
 					if err := a.preparePS3(i); err != nil {
 						a.set("loading", "Preparando PS3: SSH, jogo e saves do R2…")
 						continue
@@ -332,6 +349,12 @@ func (a *app) handler(w http.ResponseWriter, r *http.Request) {
 					a.initialize()
 				}
 			}()
+			w.WriteHeader(202)
+		case "/ui/start-ps3":
+			go a.startProvision(true)
+			w.WriteHeader(202)
+		case "/ui/start-clean":
+			go a.startProvision(false)
 			w.WriteHeader(202)
 		case "/ui/continue":
 			go func() {
