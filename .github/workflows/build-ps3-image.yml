@@ -17,6 +17,7 @@ permissions:
 jobs:
   build-and-push:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -51,9 +52,9 @@ jobs:
 
       - name: Smoke test RPCS3 without GPU
         run: |
-          docker run --rm --user ubuntu --entrypoint /bin/bash \
+          docker run --rm --user ubuntu -e HOME=/home/ubuntu -e XDG_CONFIG_HOME=/home/ubuntu/.config --entrypoint /bin/bash \
             "${{ steps.meta.outputs.image }}:sha-${{ github.sha }}" \
-            -lc 'xvfb-run -a /opt/rpcs3/AppRun --help'
+            -c 'timeout 60s xvfb-run -a /opt/rpcs3/AppRun --help'
 
       - name: Promote validated image
         run: docker buildx imagetools create -t "${{ steps.meta.outputs.image }}:latest" "${{ steps.meta.outputs.image }}:sha-${{ github.sha }}"
