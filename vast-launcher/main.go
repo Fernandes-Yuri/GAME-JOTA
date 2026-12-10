@@ -165,9 +165,9 @@ func (c *VastClient) searchOffersInRegions(diskGB int, maxDph float64, regions [
 		"inet_down":         map[string]any{"gte": 200},
 		"reliability2":      map[string]any{"gte": 0.95},
 		"dph_total":         map[string]any{"lte": maxDph},
-		"order":             [][]string{{"dph_total", "asc"}},
+		"order":             [][]string{{"cpu_ghz", "desc"}, {"cpu_cores_effective", "desc"}, {"dph_total", "asc"}},
 		"type":              "on-demand",
-		"limit":             10,
+		"limit":             30,
 		"allocated_storage": diskGB,
 	}
 	if len(regions) > 0 {
@@ -298,8 +298,8 @@ const selkiesBoot = `mkdir -p /run/sshd && ssh-keygen -A && (/usr/sbin/sshd || t
 // CPU throughput is a preference within each geographic tier, never a price override.
 func cpuScore(o Offer) float64 {
 	cores := o.CPUCores
-	if cores > 16 {
-		cores = 16
+	if cores > 8 {
+		cores = 8
 	}
 	return cores * o.CPUGHz
 }

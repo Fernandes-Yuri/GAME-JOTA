@@ -151,3 +151,9 @@ func TestPS3BootAndLegacyDeadline(t *testing.T) {
 		t.Fatal("save scope incorrect")
 	}
 }
+
+func TestCPUClockBeatsExcessThreads(t *testing.T) {
+	if cpuScore(Offer{CPUCores: 8, CPUGHz: 4}) <= cpuScore(Offer{CPUCores: 32, CPUGHz: 2.4}) {
+		t.Fatal("Slow many-core server displaced stronger CPU cores")
+	}
+}
