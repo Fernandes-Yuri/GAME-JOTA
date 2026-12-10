@@ -46,3 +46,10 @@ buildinfo.json
 # IDEs / Editores
 .vscode/
 .idea/
+
+# Private game and firmware payloads
+*.iso
+*.zip
+*.7z
+*.PUP
+*.pup

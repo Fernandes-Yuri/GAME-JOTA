@@ -44,6 +44,9 @@ func loadR2() ([]byte, error) {
 
 // OpenSSH reads RSA PEM directly. Private material never enters command arguments.
 func sshIdentity() (string, string, error) {
+	if _, err := exec.LookPath("ssh"); err != nil {
+		return "", "", fmt.Errorf("OpenSSH Client não instalado")
+	}
 	path := filepath.Join(launcherDir(), "ps3_ssh_key")
 	b, err := os.ReadFile(path)
 	if os.IsNotExist(err) {

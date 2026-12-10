@@ -186,6 +186,20 @@ func (a *app) initialize() {
 			created = true
 			break
 		}
+		// A timed-out response may still have created a billable instance.
+		existing, verifyErr := a.list()
+		if verifyErr != nil {
+			break
+		}
+		for _, instance := range existing {
+			if instance.Label == fmt.Sprintf("%s-until-%d", labelPrefix, end.Unix()) {
+				created = true
+				break
+			}
+		}
+		if created {
+			break
+		}
 	}
 	if !created {
 		time.Sleep(5 * time.Second)
