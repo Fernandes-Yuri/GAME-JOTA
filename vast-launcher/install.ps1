@@ -6,7 +6,15 @@ $exe=Join-Path $AppDirectory 'GAME-JOTA.exe'
 if (!(Test-Path $exe)) { throw 'GAME-JOTA.exe not found' }
 if (!(Test-Path (Join-Path $AppDirectory 'vast_api_key'))) { throw 'Vast key not installed' }
 if (!(Test-Path (Join-Path $AppDirectory 'selkies_password'))) { throw 'Selkies password file not installed' }
-Stop-Process -Name vast-launcher -Force -ErrorAction SilentlyContinue
+if (!(Get-Command ssh.exe -ErrorAction SilentlyContinue)) { throw 'OpenSSH Client is required' }
+if (!(Test-Path (Join-Path $AppDirectory 'r2.json'))) { throw 'R2 configuration not installed' }
+foreach ($name in @('r2.json', 'ps3_ssh_key', 'vast_api_key', 'selkies_password')) {
+    $secretPath=Join-Path $AppDirectory $name
+    if (Test-Path $secretPath) {
+        & icacls $secretPath /inheritance:r /grant:r '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' "${InteractiveUser}:(M)" | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Could not protect launcher credentials' }
+    }
+}
 $desktop=Join-Path "C:\Users\$InteractiveUser" 'Desktop'
 $shell=New-Object -ComObject WScript.Shell
 $link=$shell.CreateShortcut((Join-Path $desktop 'GAME JOTA.lnk'))
@@ -18,7 +26,7 @@ $link.Save()
 Remove-Item (Join-Path $desktop 'Jogar na Nuvem.lnk') -Force -ErrorAction SilentlyContinue
 $action=New-ScheduledTaskAction -Execute $exe -Argument 'guardian' -WorkingDirectory $AppDirectory
 $triggers=@((New-ScheduledTaskTrigger -AtStartup),(New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)))
-$settings=New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 1)
+$settings=New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero)
 Register-ScheduledTask -TaskName 'GAME JOTA Guardian' -Action $action -Trigger $triggers -Settings $settings -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
 # This on-demand task lets SSH start the GUI in the actual TV user session.
 $uiAction=New-ScheduledTaskAction -Execute $exe -WorkingDirectory $AppDirectory
