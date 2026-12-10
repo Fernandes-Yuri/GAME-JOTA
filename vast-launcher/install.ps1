@@ -8,7 +8,11 @@ if (!(Test-Path (Join-Path $AppDirectory 'vast_api_key'))) { throw 'Vast key not
 if (!(Test-Path (Join-Path $AppDirectory 'selkies_password'))) { throw 'Selkies password file not installed' }
 if (!(Get-Command ssh.exe -ErrorAction SilentlyContinue)) { throw 'OpenSSH Client is required' }
 if (!(Test-Path (Join-Path $AppDirectory 'r2.json'))) { throw 'R2 configuration not installed' }
-foreach ($name in @('r2.json', 'ps3_ssh_key', 'vast_api_key', 'selkies_password')) {
+$privateDir=Join-Path $AppDirectory 'private'
+New-Item -ItemType Directory -Path $privateDir -Force | Out-Null
+& icacls $privateDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)' "${InteractiveUser}:(OI)(CI)(M)" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Could not protect SSH identity directory' }
+foreach ($name in @('r2.json', 'vast_api_key', 'selkies_password')) {
     $secretPath=Join-Path $AppDirectory $name
     if (Test-Path $secretPath) {
         & icacls $secretPath /inheritance:r /grant:r '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' "${InteractiveUser}:(M)" | Out-Null

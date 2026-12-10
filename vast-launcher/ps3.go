@@ -47,7 +47,11 @@ func sshIdentity() (string, string, error) {
 	if _, err := exec.LookPath("ssh"); err != nil {
 		return "", "", fmt.Errorf("OpenSSH Client não instalado")
 	}
-	path := filepath.Join(launcherDir(), "ps3_ssh_key")
+	privateDir := filepath.Join(launcherDir(), "private")
+	if err := os.MkdirAll(privateDir, 0700); err != nil {
+		return "", "", err
+	}
+	path := filepath.Join(privateDir, "ps3_ssh_key")
 	b, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		key, e := rsa.GenerateKey(rand.Reader, 3072)
