@@ -141,7 +141,7 @@ func TestOffersKeepBudgetRegionsAndCPUPreference(t *testing.T) {
 	}
 }
 func TestPS3BootAndLegacyDeadline(t *testing.T) {
-	if !strings.Contains(selkiesBoot, "env -0 | sort -z") || !strings.Contains(selkiesBoot, "nohup /etc/container-entrypoint.sh") || strings.Contains(selkiesBoot, "&& exec /etc/container-entrypoint.sh") {
+	if !strings.Contains(selkiesBoot, "install -d -o root -g root -m 0755 /run/sshd") || !strings.Contains(selkiesBoot, "env -0 | sort -z") || !strings.Contains(selkiesBoot, "nohup /etc/container-entrypoint.sh") || strings.Contains(selkiesBoot, "&& exec /etc/container-entrypoint.sh") {
 		t.Fatal("SSH boot would block or corrupt multiline env")
 	}
 	if deadline(Instance{Label: "game-jota-steam-until-123"}).Unix() != 123 {

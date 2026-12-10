@@ -293,7 +293,7 @@ func (c *VastClient) DestroyInstance(id int) error {
 
 // Selkies 2.2.1 persists env line-by-line, breaking on Vast's multiline SSH
 // variables. Keep complete values by using NUL delimiters before s6 starts.
-const selkiesBoot = `mkdir -p /run/sshd && ssh-keygen -A && (/usr/sbin/sshd || true) && python3 -c 'from pathlib import Path; p=Path("/etc/container-entrypoint.sh"); s=p.read_text(); old="env | sort | while IFS= read -r kv; do"; new="env -0 | sort -z | while IFS= read -r -d "+chr(39)+chr(39)+" kv; do"; assert old in s or new in s, "Unsupported Selkies entrypoint"; p.write_text(s.replace(old,new))' && (nohup /etc/container-entrypoint.sh >/var/log/selkies.log 2>&1 </dev/null &)`
+const selkiesBoot = `install -d -o root -g root -m 0755 /run/sshd && ssh-keygen -A && (/usr/sbin/sshd || true) && python3 -c 'from pathlib import Path; p=Path("/etc/container-entrypoint.sh"); s=p.read_text(); old="env | sort | while IFS= read -r kv; do"; new="env -0 | sort -z | while IFS= read -r -d "+chr(39)+chr(39)+" kv; do"; assert old in s or new in s, "Unsupported Selkies entrypoint"; p.write_text(s.replace(old,new))' && (nohup /etc/container-entrypoint.sh >/var/log/selkies.log 2>&1 </dev/null &)`
 
 // CPU throughput is a preference within each geographic tier, never a price override.
 func cpuScore(o Offer) float64 {

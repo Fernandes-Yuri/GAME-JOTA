@@ -8,7 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     openssh-server unzip rclone python3 util-linux x11-xserver-utils xvfb xauth \
     libasound2t64 libpulse0 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 \
     libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 \
-    && mkdir -p /run/sshd && ssh-keygen -A && rm -f /etc/ssh/ssh_host_* \
+    && install -d -o root -g root -m 0755 /run/sshd && ssh-keygen -A && rm -f /etc/ssh/ssh_host_* \
     && rm -rf /var/lib/apt/lists/*
 RUN curl -fL --retry 3 "$RPCS3_URL" -o /tmp/rpcs3.AppImage \
     && echo "$RPCS3_SHA256  /tmp/rpcs3.AppImage" | sha256sum -c - \
