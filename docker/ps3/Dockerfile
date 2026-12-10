@@ -5,7 +5,7 @@ ARG RPCS3_URL=https://github.com/RPCS3/rpcs3-binaries-linux/releases/download/bu
 ARG RPCS3_SHA256=cc909abb22212567910f169816b6cfbeee79f8c902da32ee04239f58af80e352
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl libvulkan1 mesa-vulkan-drivers vulkan-tools \
-    openssh-server unzip rclone python3 util-linux x11-xserver-utils \
+    openssh-server unzip rclone python3 util-linux x11-xserver-utils xvfb xauth \
     libasound2t64 libpulse0 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 \
     libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 \
     && mkdir -p /run/sshd && ssh-keygen -A && rm -f /etc/ssh/ssh_host_* \

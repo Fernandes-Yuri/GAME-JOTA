@@ -53,7 +53,7 @@ jobs:
         run: |
           docker run --rm --user ubuntu --entrypoint /bin/bash \
             "${{ steps.meta.outputs.image }}:sha-${{ github.sha }}" \
-            -lc 'QT_QPA_PLATFORM=offscreen /opt/rpcs3/AppRun --help'
+            -lc 'xvfb-run -a /opt/rpcs3/AppRun --help'
 
       - name: Promote validated image
         run: docker buildx imagetools create -t "${{ steps.meta.outputs.image }}:latest" "${{ steps.meta.outputs.image }}:sha-${{ github.sha }}"
