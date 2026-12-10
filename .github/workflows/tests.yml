@@ -51,3 +51,18 @@ jobs:
       - name: Windows GUI build
         working-directory: vast-launcher
         run: GOOS=windows GOARCH=amd64 go build -ldflags="-s -w -H=windowsgui" -o GAME-JOTA.exe .
+      - name: Upload Windows launcher
+        uses: actions/upload-artifact@v4
+        with:
+          name: GAME-JOTA-windows
+          path: vast-launcher/GAME-JOTA.exe
+
+  ps3-scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate scripts and archive safety
+        run: |
+          bash -n docker/ps3/*.sh
+          python3 -m py_compile docker/ps3/ps3-control docker/ps3/extract-game.py
+          python3 -m unittest discover -s docker/ps3/tests -v

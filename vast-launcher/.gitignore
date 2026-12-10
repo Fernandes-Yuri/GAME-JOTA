@@ -4,3 +4,8 @@
 edge-profile/
 launcher-session
 selkies_password
+
+r2.json
+ps3_ssh_key
+ps3-known-hosts-*
+save-backups/

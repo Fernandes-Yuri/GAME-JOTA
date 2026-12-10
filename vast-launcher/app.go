@@ -37,6 +37,7 @@ type app struct {
 	beat      time.Time
 	proxy     *httputil.ReverseProxy
 	cancelled bool
+	prepared  map[int]bool
 	token     string
 }
 
@@ -45,7 +46,7 @@ func (a *app) list() ([]Instance, error) {
 	all, e := a.client.ListInstances()
 	var own []Instance
 	for _, i := range all {
-		if strings.HasPrefix(i.Label, labelPrefix) {
+		if strings.HasPrefix(i.Label, labelPrefix+"-until-") || strings.HasPrefix(i.Label, "game-jota-steam-until-") {
 			own = append(own, i)
 		}
 	}
@@ -62,6 +63,11 @@ func (a *app) pause() {
 		return
 	}
 	for _, i := range list {
+		if note, err := a.preservePS3(i); err != nil || note != "" {
+			a.set("error", "Não foi possível enviar saves ao R2; pausa cancelada. Tente novamente.")
+			return
+		}
+		delete(a.prepared, i.ID)
 		if err := a.client.SetInstanceState(i.ID, "stopped"); err != nil {
 			a.set("error", "Não foi possível pausar a GPU. Tente novamente.")
 			return
@@ -70,6 +76,8 @@ func (a *app) pause() {
 	a.set("paused", "GPU pausada • Jogos mantidos no disco (apenas armazenamento segue cobrando)")
 }
 func (a *app) destroy(message string) {
+	preserved := map[int]bool{}
+	note := ""
 	a.mu.Lock()
 	a.proxy = nil
 	a.mu.Unlock()
@@ -81,11 +89,23 @@ func (a *app) destroy(message string) {
 			a.state.Cost = 0
 			a.state.Deadline = time.Time{}
 			a.mu.Unlock()
-			a.set("ended", message+" • GPU destruída: $0.00/h")
+			a.set("ended", message+note+" • GPU destruída: $0.00/h")
 			return
 		}
 		if e == nil {
 			for _, i := range list {
+				if !preserved[i.ID] {
+					n, err := a.preservePS3(i)
+					if err != nil {
+						if time.Now().Before(deadline(i)) {
+							a.set("closing", err.Error())
+							continue
+						}
+						n = " • Prazo de 6h atingido; não foi possível confirmar backup dos saves"
+					}
+					note = n
+					preserved[i.ID] = true
+				}
 				_ = a.client.DestroyInstance(i.ID)
 			}
 		}
@@ -95,7 +115,7 @@ func (a *app) destroy(message string) {
 }
 func deadline(i Instance) time.Time {
 	var epoch int64
-	if _, e := fmt.Sscanf(strings.TrimPrefix(i.Label, labelPrefix+"-until-"), "%d", &epoch); e == nil && epoch > 0 {
+	if _, e := fmt.Sscanf(strings.TrimPrefix(strings.TrimPrefix(i.Label, labelPrefix+"-until-"), "game-jota-steam-until-"), "%d", &epoch); e == nil && epoch > 0 {
 		return time.Unix(epoch, 0)
 	}
 	if i.StartDate > 0 {
@@ -132,9 +152,17 @@ func (a *app) initialize() {
 		a.set("error", "Senha do Selkies não configurada no PC.")
 		return
 	}
-	offers, e := a.client.SearchOffers(160, 0.25)
+	if _, err := loadR2(); err != nil {
+		a.set("error", err.Error())
+		return
+	}
+	if _, _, err := sshIdentity(); err != nil {
+		a.set("error", "Não foi possível preparar acesso SSH")
+		return
+	}
+	offers, e := a.client.SearchOffers(40, 0.25)
 	if e != nil || len(offers) == 0 {
-		a.set("error", "Nenhuma GPU BR disponível até US$ 0,25/h. Tente novamente em instantes.")
+		a.set("error", "Nenhuma GPU disponível até US$ 0,25/h. Tente novamente em instantes.")
 		return
 	}
 	created := false
@@ -153,7 +181,7 @@ func (a *app) initialize() {
 		end := a.state.Deadline
 		a.mu.Unlock()
 		a.set("creating", fmt.Sprintf("Criando instância (%d/%d: %s)…", idx+1, len(offers), o.GPUName))
-		_, e = a.client.CreateInstance(o.ID, 160, defaultImage, fmt.Sprintf("%s-until-%d", labelPrefix, end.Unix()))
+		_, e = a.client.CreateInstance(o.ID, 40, defaultImage, fmt.Sprintf("%s-until-%d", labelPrefix, end.Unix()))
 		if e == nil {
 			created = true
 			break
@@ -168,7 +196,7 @@ func (a *app) initialize() {
 }
 func (a *app) connect() {
 	a.set("loading", "Baixando imagem / iniciando…")
-	end := time.Now().Add(12 * time.Minute)
+	end := time.Now().Add(30 * time.Minute)
 	for time.Now().Before(end) {
 		a.mu.Lock()
 		closed := a.cancelled || time.Since(a.beat) > 45*time.Second
@@ -181,6 +209,12 @@ func (a *app) connect() {
 		list, e := a.list()
 		if e == nil {
 			for _, i := range list {
+				if i.ActualStatus == "running" {
+					if err := a.preparePS3(i); err != nil {
+						a.set("loading", "Preparando PS3: SSH, jogo e saves do R2…")
+						continue
+					}
+				}
 				pm := i.Ports["8080/tcp"]
 				if i.ActualStatus != "running" || len(pm) == 0 || net.ParseIP(i.PublicIPAddr) == nil {
 					continue
@@ -422,8 +456,8 @@ func guardian() {
 	if e != nil {
 		return
 	}
-	for _, i := range list {
-		_ = a.client.DestroyInstance(i.ID)
+	if len(list) > 0 {
+		a.destroy("Sessão recuperada pelo guardião")
 	}
 }
 

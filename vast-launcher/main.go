@@ -16,8 +16,8 @@ import (
 const (
 	vastAPIBase   = "https://console.vast.ai/api/v0"
 	vastAPIBaseV1 = "https://console.vast.ai/api/v1"
-	defaultImage  = "ghcr.io/fernandes-yuri/game-jota-steam:latest"
-	labelPrefix   = "game-jota-steam"
+	defaultImage  = "ghcr.io/fernandes-yuri/game-jota-ps3:latest"
+	labelPrefix   = "game-jota-ps3"
 )
 
 type UserInfo struct {
@@ -27,6 +27,9 @@ type UserInfo struct {
 }
 
 type Offer struct {
+	CPUName     string  `json:"cpu_name"`
+	CPUCores    float64 `json:"cpu_cores_effective"`
+	CPUGHz      float64 `json:"cpu_ghz"`
 	ID          int     `json:"id"`
 	GPUName     string  `json:"gpu_name"`
 	NumGPUs     int     `json:"num_gpus"`
@@ -192,6 +195,10 @@ func (c *VastClient) searchOffersInRegions(diskGB int, maxDph float64, regions [
 		}
 	}
 	sort.Slice(filtered, func(i, j int) bool {
+		si, sj := cpuScore(filtered[i]), cpuScore(filtered[j])
+		if si != sj {
+			return si > sj
+		}
 		return filtered[i].DphTotal < filtered[j].DphTotal
 	})
 	return filtered, nil
@@ -217,9 +224,6 @@ func (c *VastClient) SearchOffers(diskGB int, maxDph float64) ([]Offer, error) {
 				seen[o.ID] = true
 				all = append(all, o)
 			}
-		}
-		if len(all) >= 8 {
-			break
 		}
 	}
 	if len(all) == 0 {
@@ -289,4 +293,13 @@ func (c *VastClient) DestroyInstance(id int) error {
 
 // Selkies 2.2.1 persists env line-by-line, breaking on Vast's multiline SSH
 // variables. Keep complete values by using NUL delimiters before s6 starts.
-const selkiesBoot = `mkdir -p /run/sshd && (/usr/sbin/sshd || true) && python3 -c 'from pathlib import Path; p=Path("/etc/container-entrypoint.sh"); s=p.read_text(); old="env | sort | while IFS= read -r kv; do"; new="env -0 | sort -z | while IFS= read -r -d "+chr(39)+chr(39)+" kv; do"; assert old in s or new in s, "Unsupported Selkies entrypoint"; p.write_text(s.replace(old,new))' && exec /etc/container-entrypoint.sh`
+const selkiesBoot = `mkdir -p /run/sshd && ssh-keygen -A && (/usr/sbin/sshd || true) && python3 -c 'from pathlib import Path; p=Path("/etc/container-entrypoint.sh"); s=p.read_text(); old="env | sort | while IFS= read -r kv; do"; new="env -0 | sort -z | while IFS= read -r -d "+chr(39)+chr(39)+" kv; do"; assert old in s or new in s, "Unsupported Selkies entrypoint"; p.write_text(s.replace(old,new))' && (nohup /etc/container-entrypoint.sh >/var/log/selkies.log 2>&1 </dev/null &)`
+
+// CPU throughput is a preference within each geographic tier, never a price override.
+func cpuScore(o Offer) float64 {
+	cores := o.CPUCores
+	if cores > 16 {
+		cores = 16
+	}
+	return cores * o.CPUGHz
+}

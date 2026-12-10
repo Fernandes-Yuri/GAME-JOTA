@@ -111,3 +111,43 @@ func TestLegacyDeadlineAndMalformedList(t *testing.T) {
 		t.Fatal("malformed response mistaken for zero instances")
 	}
 }
+
+func TestOffersKeepBudgetRegionsAndCPUPreference(t *testing.T) {
+	calls := 0
+	c := &VastClient{HTTP: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		calls++
+		var q map[string]any
+		if err := json.Unmarshal([]byte(r.URL.Query().Get("q")), &q); err != nil {
+			t.Fatal(err)
+		}
+		if q["allocated_storage"] != float64(40) {
+			t.Fatal("wrong disk")
+		}
+		bodies := []string{
+			`{"offers":[{"id":1,"dph_total":0.1,"cpu_cores_effective":4,"cpu_ghz":2},{"id":2,"dph_total":0.25,"cpu_cores_effective":12,"cpu_ghz":4},{"id":3,"dph_total":0.251,"cpu_cores_effective":64,"cpu_ghz":5}]}`,
+			`{"offers":[{"id":4,"dph_total":0.1,"cpu_cores_effective":16,"cpu_ghz":5}]}`,
+			`{"offers":[{"id":4,"dph_total":0.1},{"id":5,"dph_total":0.2}]}`,
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(bodies[calls-1])), Header: make(http.Header)}, nil
+	})}}
+	offers, err := c.SearchOffers(40, .25)
+	if err != nil || calls != 3 || len(offers) != 4 {
+		t.Fatalf("offers: %v %v calls %d", offers, err, calls)
+	}
+	for n, id := range []int{2, 1, 4, 5} {
+		if offers[n].ID != id {
+			t.Fatalf("tier or CPU order changed: %v", offers)
+		}
+	}
+}
+func TestPS3BootAndLegacyDeadline(t *testing.T) {
+	if !strings.Contains(selkiesBoot, "env -0 | sort -z") || !strings.Contains(selkiesBoot, "nohup /etc/container-entrypoint.sh") || strings.Contains(selkiesBoot, "&& exec /etc/container-entrypoint.sh") {
+		t.Fatal("SSH boot would block or corrupt multiline env")
+	}
+	if deadline(Instance{Label: "game-jota-steam-until-123"}).Unix() != 123 {
+		t.Fatal("legacy deadline lost")
+	}
+	if !isPS3(Instance{Label: "game-jota-ps3-until-123"}) || isPS3(Instance{Label: "game-jota-steam-until-123"}) {
+		t.Fatal("save scope incorrect")
+	}
+}
